@@ -1,6 +1,7 @@
 import os
 import hashlib
 from typing import Dict, Any, List
+from typing import Optional
 import cv2
 import numpy as np
 from sqlalchemy.orm import Session
