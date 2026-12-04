@@ -118,5 +118,11 @@ class DamageSeverityEngine:
             "total_crack_area_px": geometry.get("total_crack_area_px", 0.0),
             "inspected_surface_area_px": geometry.get("surface_area_px", 409600.0),
             "engineering_recommendation": recommendation,
-            "rationale": rationale
+            "rationale": rationale,
+            "structural_safety_disclaimer": (
+                "DISCLAIMER: In strict accordance with civil engineering codes (ACI 224R-01, FHWA BIRM), "
+                "visual damage analysis alone is insufficient to establish structural integrity or load-bearing capacity. "
+                "Critical alerts indicate that physical on-site non-destructive evaluation (NDE) by a licensed "
+                "Professional Engineer is required."
+            )
         }

@@ -50,14 +50,32 @@ class CrackGeometryEngine:
         else:
             continuity_ratio = 1.0
 
+        if not is_calibrated:
+            calibration_label = "Uncalibrated (Pixel-Based Estimates)"
+            dimension_unit = "px"
+            length_display = f"{geom['length_px']} px (Uncalibrated)"
+            max_width_display = f"{geom['max_width_px']} px (Uncalibrated)"
+            avg_width_display = f"{geom['avg_width_px']} px (Uncalibrated)"
+        else:
+            calibration_label = f"Calibrated ({scale} mm/px)"
+            dimension_unit = "mm"
+            length_display = f"{geom['length_mm']} mm"
+            max_width_display = f"{geom['max_width_mm']} mm"
+            avg_width_display = f"{geom['avg_width_mm']} mm"
+
         geom.update({
             "is_calibrated": is_calibrated,
-            "scale_factor_mm_per_pixel": scale,
-            "crack_area_cm2": area_cm2,
+            "calibration_status": calibration_label,
+            "dimension_unit": dimension_unit,
+            "length_display": length_display,
+            "max_width_display": max_width_display,
+            "avg_width_display": avg_width_display,
+            "scale_factor_mm_per_pixel": scale if is_calibrated else None,
+            "crack_area_cm2": area_cm2 if is_calibrated else None,
             "continuity_ratio": continuity_ratio,
             "uncertainty_bounds": {
-                "length_tolerance_mm": f"±{length_uncertainty_mm} mm",
-                "width_tolerance_mm": f"±{width_uncertainty_mm} mm"
+                "length_tolerance": f"±{length_uncertainty_mm} mm" if is_calibrated else f"±{round(geom['length_px'] * 0.045, 1)} px",
+                "width_tolerance": f"±{width_uncertainty_mm} mm" if is_calibrated else f"±{round(geom['avg_width_px'] * 0.08, 1)} px"
             },
             "formula_documentation": "Crack Density = (Total Crack Area / Inspected Surface Area) * 100"
         })

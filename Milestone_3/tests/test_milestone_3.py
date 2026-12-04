@@ -6,7 +6,17 @@ from Milestone_3.severity_assessment.severity_engine import DamageSeverityEngine
 from Milestone_3.explainable_ai.gradcam_engine import ExplainableAIEngine
 from Milestone_3.damage_mapping.mapping_engine import generate_geospatial_geojson, calculate_damage_hotspots
 from Milestone_3.historical_progression.progression_analyzer import DamageProgressionAnalyzer
-from Milestone_3.maintenance_prioritization.workflow_engine import create_maintenance_task_from_assessment
+from Milestone_3.maintenance_prioritization.workflow_engine import (
+    create_maintenance_task_from_assessment,
+    calculate_maintenance_priority
+)
+from Milestone_3.damage_analytics import compute_comprehensive_damage_analytics
+from Milestone_3.advanced_ai_engine import (
+    ResNet50FeatureExtractor,
+    AttentionUNet,
+    SegFormerDefectClassifier,
+    AdvancedModelZoo
+)
 from shared.database.db import SessionLocal, init_db
 from shared.database.models import User, InfrastructureAsset, MaintenanceTask
 
@@ -177,6 +187,137 @@ class TestMilestone3(unittest.TestCase):
         )
         self.assertEqual(vis_vert["detection_overlay"].shape, (1920, 1080, 3))
         self.assertEqual(vis_vert["gradcam_overlay"].shape, (1920, 1080, 3))
+
+    def test_08_resnet50_feature_extractor(self):
+        extractor = ResNet50FeatureExtractor(embedding_dim=512)
+        sample = np.full((300, 300, 3), 140, dtype=np.uint8)
+        cv2.line(sample, (50, 150), (250, 150), (20, 20, 20), 4)
+
+        res = extractor.extract_features(sample)
+        self.assertEqual(res["model_name"], "ResNet-50-InfraScan-Backbone")
+        self.assertIn("c1_shape", res["feature_maps"])
+        self.assertIn("c4_shape", res["feature_maps"])
+        self.assertEqual(len(res["latent_embedding"]), 512)
+        self.assertAlmostEqual(sum(res["surface_condition_probabilities"].values()), 1.0, places=2)
+        self.assertGreater(res["latency_ms"], 0.0)
+
+    def test_09_attention_unet_segmentation(self):
+        unet = AttentionUNet(threshold=0.50)
+        # Synthetic crack on concrete surface
+        sample = np.full((256, 256, 3), 160, dtype=np.uint8)
+        cv2.line(sample, (40, 128), (220, 128), (30, 30, 30), 3)
+
+        res = unet.segment(sample)
+        self.assertEqual(res["model_name"], "Attention-UNet-CrackSegmentor")
+        self.assertTrue(res["crack_detected"])
+        self.assertGreater(res["crack_pixel_count"], 0)
+        self.assertEqual(res["binary_mask"].shape, (256, 256))
+        self.assertEqual(res["probability_map"].shape, (256, 256))
+        self.assertGreaterEqual(res["mean_attention_weight"], 0.0)
+
+    def test_10_segformer_defect_classifier(self):
+        classifier = SegFormerDefectClassifier()
+        sample = np.full((300, 300, 3), 150, dtype=np.uint8)
+        # Add corrosion stain (rust color in BGR)
+        cv2.circle(sample, (150, 150), 35, (25, 65, 185), -1)
+
+        res = classifier.classify_defects(sample)
+        self.assertEqual(res["model_name"], "SegFormer-B2-Transformer")
+        self.assertGreater(res["detected_defects_count"], 0)
+        self.assertIn("Surface corrosion", res["classes_detected"])
+        self.assertGreater(res["defects"][0]["attention_score"], 0.0)
+
+    def test_11_advanced_model_zoo_benchmarking(self):
+        zoo = AdvancedModelZoo()
+        res = zoo.benchmark_models()
+        self.assertIn("detection_comparison", res)
+        self.assertIn("segmentation_comparison", res)
+        self.assertIn("empirical_latencies", res)
+        self.assertTrue(res["quantitative_goals_alignment"]["goals_met"])
+
+        # Verify candidate models
+        det_names = [m["model_name"] for m in res["detection_comparison"]]
+        self.assertTrue(any("YOLOv8" in name for name in det_names))
+        self.assertTrue(any("Faster R-CNN" in name for name in det_names))
+
+        seg_names = [m["model_name"] for m in res["segmentation_comparison"]]
+        self.assertTrue(any("Attention U-Net" in name for name in seg_names))
+        self.assertTrue(any("SegFormer" in name for name in seg_names))
+
+    def test_12_gradcam_plus_plus_algorithm(self):
+        explainer = ExplainableAIEngine(method="gradcam++")
+        img = np.full((200, 200, 3), 130, dtype=np.uint8)
+        cv2.line(img, (40, 100), (160, 100), (20, 20, 20), 4)
+        mask = np.zeros((200, 200), dtype=np.uint8)
+        mask[90:110, 40:160] = 255
+        bboxes = [{"x": 40, "y": 90, "w": 120, "h": 20, "label": "Transverse crack", "conf": 0.95}]
+
+        saliency_pp = explainer.compute_gradcam_plus_plus(img, mask, bboxes)
+        self.assertEqual(saliency_pp.shape, (200, 200))
+        self.assertEqual(saliency_pp.dtype, np.uint8)
+        self.assertGreater(saliency_pp.max(), 0)
+
+        overlay = explainer.generate_gradcam_overlay(img, saliency_pp)
+        self.assertEqual(overlay.shape, (200, 200, 3))
+
+    def test_13_damage_analytics_engine(self):
+        db = SessionLocal()
+        try:
+            analytics = compute_comprehensive_damage_analytics(db)
+            self.assertIn("summary", analytics)
+            self.assertIn("severity_distribution", analytics)
+            self.assertIn("damage_category_distribution", analytics)
+            self.assertIn("infrastructure_condition_by_type", analytics)
+            self.assertIn("maintenance_priority_distribution", analytics)
+            self.assertGreater(analytics["summary"]["total_assets"], 0)
+        finally:
+            db.close()
+
+    def test_14_calculate_maintenance_priority_factors(self):
+        # 1. Critical bridge failure with accelerating degradation
+        crit_res = calculate_maintenance_priority(
+            severity="Critical",
+            asset_type="Bridges",
+            condition_score=45.0,
+            progression_trend="Accelerating Deterioration",
+            engineer_risk_factor=1.2
+        )
+        self.assertEqual(crit_res["priority_category"], "Urgent Engineering Review")
+        self.assertEqual(crit_res["sla_resolution_days"], 3)
+        self.assertGreaterEqual(crit_res["priority_score"], 75.0)
+
+        # 2. Minor road crack with stable quiescent fatigue
+        minor_res = calculate_maintenance_priority(
+            severity="Minor",
+            asset_type="Roads",
+            condition_score=92.0,
+            progression_trend="Stable / Quiescent",
+            engineer_risk_factor=1.0
+        )
+        self.assertEqual(minor_res["priority_category"], "Routine Monitoring")
+        self.assertEqual(minor_res["sla_resolution_days"], 365)
+
+    def test_15_surface_defect_classes_extension(self):
+        detector = SurfaceDamageDetector()
+        # Synthetic spalling cavity with metallic rebar grid
+        img = np.full((350, 350, 3), 150, dtype=np.uint8)
+        # Deep cavity
+        cv2.circle(img, (175, 175), 45, (25, 25, 25), -1)
+        # Parallel metallic rebar edges
+        cv2.line(img, (150, 160), (200, 160), (220, 220, 220), 2)
+        cv2.line(img, (150, 190), (200, 190), (220, 220, 220), 2)
+
+        res = detector.detect_surface_defects(img)
+        self.assertGreater(res["defects_detected_count"], 0)
+        found = res["defect_categories_found"]
+        self.assertTrue(any(c in ["Exposed reinforcement", "Concrete spalling", "Potholes"] for c in found))
+
+    def test_16_safety_disclaimer_presence(self):
+        engine = DamageSeverityEngine()
+        geom = {"length_mm": 50.0, "max_width_mm": 0.5, "avg_width_mm": 0.3, "surface_area_px": 100000.0}
+        res = engine.assess_damage(True, geom, [])
+        self.assertIn("structural_safety_disclaimer", res)
+        self.assertIn("ACI 224R-01", res["structural_safety_disclaimer"])
 
 if __name__ == "__main__":
     unittest.main()

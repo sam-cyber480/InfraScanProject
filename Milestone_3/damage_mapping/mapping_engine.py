@@ -7,7 +7,7 @@ Implements geospatial defect mapping from PDF Section 5 Module 14:
 - Geographic damage hotspot calculation
 """
 
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
 from shared.database.models import InfrastructureAsset, Inspection, AnalysisResult, DamageSeverityAssessment
 
@@ -98,3 +98,32 @@ def calculate_damage_hotspots(db: Session) -> List[Dict[str, Any]]:
             "asset_type": a.asset_type
         })
     return hotspots
+
+def get_asset_geographic_summary(db: Session, asset_id: int) -> Optional[Dict[str, Any]]:
+    """Retrieves geospatial coordinates and condition summary for a specific infrastructure asset."""
+    asset = db.query(InfrastructureAsset).filter(InfrastructureAsset.id == asset_id).first()
+    if not asset:
+        return None
+    latest_insp = (
+        db.query(Inspection)
+        .filter(Inspection.asset_id == asset_id)
+        .order_by(Inspection.inspection_date.desc())
+        .first()
+    )
+    severity = "No Visible Damage"
+    if latest_insp and latest_insp.images:
+        for img in latest_insp.images:
+            if img.analysis_result and img.analysis_result.severity_assessment:
+                severity = img.analysis_result.severity_assessment.overall_severity
+                break
+    return {
+        "asset_id": asset.id,
+        "asset_uid": asset.asset_uid,
+        "name": asset.name,
+        "latitude": asset.latitude,
+        "longitude": asset.longitude,
+        "location_name": asset.location_name,
+        "condition_score": asset.condition_score,
+        "latest_severity": severity
+    }
+

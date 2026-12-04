@@ -79,6 +79,7 @@ class Inspection(Base):
     reviewer = relationship("User", foreign_keys=[reviewed_by_id], back_populates="inspections_reviewed")
     images = relationship("InspectionImage", back_populates="inspection", cascade="all, delete-orphan")
     maintenance_tasks = relationship("MaintenanceTask", back_populates="inspection")
+    reports = relationship("InspectionReport", back_populates="inspection", cascade="all, delete-orphan")
 
 
 class InspectionImage(Base):
@@ -100,6 +101,9 @@ class InspectionImage(Base):
     is_low_light = Column(Boolean, default=False)
     quality_assessment_passed = Column(Boolean, default=True)
     validation_errors = Column(Text, default="")
+    is_calibrated = Column(Boolean, default=False)
+    mm_per_pixel = Column(Float, nullable=True)
+    calibration_reference_mm = Column(Float, nullable=True)
     captured_at = Column(DateTime, default=utc_now)
     uploaded_at = Column(DateTime, default=utc_now)
 
@@ -120,6 +124,7 @@ class AnalysisResult(Base):
     mask_image_path = Column(String(255), nullable=True)
     overlay_image_path = Column(String(255), nullable=True)
     gradcam_image_path = Column(String(255), nullable=True)
+    heatmap_image_path = Column(String(255), nullable=True)
     model_version_id = Column(Integer, ForeignKey("model_versions.id"), nullable=True)
     execution_time_ms = Column(Float, default=0.0)
     created_at = Column(DateTime, default=utc_now)
@@ -161,6 +166,7 @@ class DetectedCrack(Base):
     orientation_deg = Column(Float, default=0.0)
     orientation_class = Column(String(50), default="Horizontal")
     branching_points_count = Column(Integer, default=0)
+    is_calibrated = Column(Boolean, default=False)
 
     # Relationships
     analysis = relationship("AnalysisResult", back_populates="detected_cracks")
@@ -287,3 +293,24 @@ class ModelVersion(Base):
     f1_score = Column(Float, nullable=True)
     is_active = Column(Boolean, default=True)
     registered_at = Column(DateTime, default=utc_now)
+
+
+class InspectionReport(Base):
+    __tablename__ = "inspection_reports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    report_uid = Column(String(100), unique=True, index=True, nullable=False)
+    inspection_id = Column(Integer, ForeignKey("inspections.id"), index=True, nullable=False)
+    report_type = Column(String(20), nullable=False)  # PDF, CSV, EXCEL, JSON
+    file_path = Column(String(255), nullable=False)
+    file_size_kb = Column(Float, default=0.0)
+    generated_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    overall_severity = Column(String(50), nullable=True)
+    maintenance_priority = Column(String(50), nullable=True)
+    summary_notes = Column(Text, nullable=True)
+    generated_at = Column(DateTime, default=utc_now)
+
+    # Relationships
+    inspection = relationship("Inspection", back_populates="reports")
+    generated_by = relationship("User")
+

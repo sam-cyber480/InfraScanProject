@@ -10,10 +10,12 @@ Implements PDF Section 5 Module 16:
 
 from Milestone_3.maintenance_prioritization.workflow_engine import (
     create_maintenance_task_from_assessment,
+    calculate_maintenance_priority,
     PRIORITY_DEADLINES_DAYS,
 )
 
 __all__ = [
     "create_maintenance_task_from_assessment",
+    "calculate_maintenance_priority",
     "PRIORITY_DEADLINES_DAYS",
 ]

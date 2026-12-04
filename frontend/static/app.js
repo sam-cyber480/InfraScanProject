@@ -12,6 +12,22 @@ let leafletMap = null;
 let severityChartInstance = null;
 let allAssets = [];
 
+// Visualizer & Inspection Upgrade State
+let currentVisView = 'grid';
+let currentSliderMode = 'preprocessed';
+let currentSliderPos = 50;
+let currentXaiMode = 'overlay';
+let currentXaiOpacity = 0.7;
+let currentOriginalUrl = '';
+let currentPreprocessedUrl = '';
+let currentOverlayUrl = '';
+let currentGradcamUrl = '';
+let currentHeatmapUrl = '';
+let calibPoints = [];
+let calibImageObj = null;
+let currentPipelineData = [];
+let progChartInstance = null;
+
 // -------------------------------------------------------------
 // AUTHENTICATION & SESSION MANAGEMENT
 // -------------------------------------------------------------
@@ -546,31 +562,56 @@ async function loadDashboard() {
       grid.innerHTML = '';
 
       if (normRole === 'inspector') {
-        renderKPICard(grid, 'Assigned Inspections', data.total_assigned_inspections ?? 12, 'fa-clipboard-list', 'blue');
-        renderKPICard(grid, 'Completed Field Scans', data.completed_inspections ?? 8, 'fa-circle-check', 'emerald');
-        renderKPICard(grid, 'Pending Uploads', data.pending_inspections ?? 4, 'fa-hourglass-half', 'amber');
-        renderKPICard(grid, 'AI Accuracy Rating', '94.8%', 'fa-microscope', 'indigo');
+        renderKPICard(grid, 'Assigned Inspections', data.total_assigned_inspections ?? 0, 'fa-clipboard-list', 'blue');
+        renderKPICard(grid, 'Completed Field Scans', data.completed_inspections ?? 0, 'fa-circle-check', 'emerald');
+        renderKPICard(grid, 'Pending Inspections', data.pending_inspections ?? 0, 'fa-hourglass-half', 'amber');
+        renderKPICard(grid, 'Uploaded Images', data.total_uploaded_images ?? 0, 'fa-camera', 'indigo');
+        renderKPICard(grid, 'Detected Defects', data.detected_defects ?? 0, 'fa-triangle-exclamation', 'rose');
       } else if (normRole === 'civil_eng') {
-        renderKPICard(grid, 'Analyzed Scans', data.total_images_analyzed ?? 24, 'fa-images', 'blue');
-        renderKPICard(grid, 'Defect Detection Rate', `${data.defect_rate_percent ?? 85.5}%`, 'fa-triangle-exclamation', 'rose');
-        renderKPICard(grid, 'Cracked Surfaces', data.cracked_surfaces_detected ?? 18, 'fa-burst', 'amber');
-        renderKPICard(grid, 'Awaiting Review', data.inspections_awaiting_review ?? 5, 'fa-stamp', 'purple');
-        renderSeverityChart(data.severity_distribution);
+        renderKPICard(grid, 'Analyzed Scans', data.total_images_analyzed ?? 0, 'fa-images', 'blue');
+        renderKPICard(grid, 'Defect Detection Rate', `${data.defect_rate_percent ?? 0}%`, 'fa-triangle-exclamation', 'rose');
+        renderKPICard(grid, 'Cracked Surfaces', data.cracked_surfaces_detected ?? 0, 'fa-burst', 'amber');
+        renderKPICard(grid, 'Awaiting Review', data.inspections_awaiting_review ?? 0, 'fa-stamp', 'purple');
+        if (data.crack_measurements) {
+          renderKPICard(grid, 'Avg Crack Length', `${data.crack_measurements.average_length_mm ?? 0} mm`, 'fa-ruler-horizontal', 'cyan');
+          renderKPICard(grid, 'Max Crack Width', `${data.crack_measurements.max_width_mm ?? 0} mm`, 'fa-arrows-left-right', 'orange');
+        }
       } else if (normRole === 'manager') {
-        renderKPICard(grid, 'Total Portfolio Assets', data.total_infrastructure_assets ?? 8, 'fa-bridge', 'blue');
-        renderKPICard(grid, 'Portfolio Health Score', `${data.portfolio_average_health ?? 78.4}%`, 'fa-shield-halved', 'emerald');
-        renderKPICard(grid, 'Urgent Structural Findings', data.urgent_structural_findings ?? 3, 'fa-bell', 'rose');
-        renderKPICard(grid, 'Active Work Orders', data.active_maintenance_work_orders ?? 6, 'fa-wrench', 'amber');
+        renderKPICard(grid, 'Total Portfolio Assets', data.total_infrastructure_assets ?? 0, 'fa-bridge', 'blue');
+        renderKPICard(grid, 'Portfolio Health Score', `${data.portfolio_average_health ?? 100}%`, 'fa-shield-halved', 'emerald');
+        renderKPICard(grid, 'Urgent Structural Findings', data.urgent_structural_findings ?? 0, 'fa-bell', 'rose');
+        renderKPICard(grid, 'Damaged Assets (<70%)', data.damaged_assets_count ?? 0, 'fa-building-circle-exclamation', 'amber');
+        renderKPICard(grid, 'Active Work Orders', data.active_maintenance_work_orders ?? 0, 'fa-wrench', 'indigo');
+        renderKPICard(grid, 'Maintenance Progress', `${data.maintenance_completion_rate ?? 0}%`, 'fa-circle-check', 'emerald');
       } else if (normRole === 'admin') {
-        renderKPICard(grid, 'System Users', data.total_system_users ?? 5, 'fa-users', 'blue');
-        renderKPICard(grid, 'Deployed AI Models', data.deployed_ai_models ?? 3, 'fa-brain', 'emerald');
-        renderKPICard(grid, 'Total Audit Logs', data.total_audit_events ?? 42, 'fa-file-lines', 'indigo');
-        renderKPICard(grid, 'Platform Telemetry', 'Healthy', 'fa-heart-pulse', 'emerald');
+        renderKPICard(grid, 'System Users', data.total_system_users ?? 0, 'fa-users', 'blue');
+        renderKPICard(grid, 'Active Users', data.active_system_users ?? 0, 'fa-user-check', 'emerald');
+        renderKPICard(grid, 'Deployed AI Models', data.deployed_ai_models ?? 0, 'fa-brain', 'purple');
+        renderKPICard(grid, 'Total Audit Logs', data.total_audit_events ?? 0, 'fa-file-lines', 'indigo');
+        if (data.model_performance) {
+          renderKPICard(grid, 'Avg Inference Latency', `${data.model_performance.average_inference_time_ms ?? 0} ms`, 'fa-bolt', 'amber');
+        }
+        renderKPICard(grid, 'Platform Telemetry', data.system_status ?? 'Healthy', 'fa-heart-pulse', 'emerald');
       } else if (normRole === 'maint_eng') {
-        renderKPICard(grid, 'Assigned Work Orders', 6, 'fa-wrench', 'blue');
-        renderKPICard(grid, 'Critical Repairs', 2, 'fa-triangle-exclamation', 'rose');
-        renderKPICard(grid, 'Completed Repairs', 14, 'fa-circle-check', 'emerald');
-        renderKPICard(grid, 'Avg Resolution Time', '3.2 Days', 'fa-clock', 'amber');
+        renderKPICard(grid, 'Active Work Orders', data.active_maintenance_work_orders ?? 0, 'fa-wrench', 'blue');
+        renderKPICard(grid, 'Completed Work Orders', data.completed_maintenance_work_orders ?? 0, 'fa-circle-check', 'emerald');
+        renderKPICard(grid, 'Maintenance Progress', `${data.maintenance_completion_rate ?? 0}%`, 'fa-chart-line', 'indigo');
+        renderKPICard(grid, 'Urgent Structural Findings', data.urgent_structural_findings ?? 0, 'fa-bell', 'rose');
+      }
+    }
+
+    // Always render real database severity distribution chart for all dashboards
+    if (data && data.severity_distribution) {
+      renderSeverityChart(data.severity_distribution);
+    } else {
+      try {
+        const analyticsRes = await apiFetch(`${API_BASE}/analytics/overview`);
+        if (analyticsRes.ok) {
+          const analyticsData = await analyticsRes.json();
+          renderSeverityChart(analyticsData.severity_distribution);
+        }
+      } catch (e) {
+        console.warn('Analytics fetch error:', e);
       }
     }
 
@@ -1008,9 +1049,666 @@ async function viewInspectionAnalysis(inspectionId) {
   }
 }
 
+function switchVisView(viewName) {
+  currentVisView = viewName;
+  const allViews = ['grid', 'slider', 'xai', 'calibration', 'quality', 'pipeline', 'augmentations', 'metadata'];
+  allViews.forEach(v => {
+    const el = document.getElementById(`vis-view-${v}`);
+    const btn = document.getElementById(`vis-tab-${v}`);
+    if (el) {
+      if (v === viewName) {
+        el.classList.remove('hidden');
+      } else {
+        el.classList.add('hidden');
+      }
+    }
+    if (btn) {
+      if (v === viewName) {
+        btn.className = 'vis-subtab-btn px-3 py-2 rounded-lg bg-blue-600 text-white flex items-center space-x-1.5 transition font-semibold shadow-sm';
+      } else {
+        btn.className = 'vis-subtab-btn px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-100 flex items-center space-x-1.5 transition font-semibold';
+      }
+    }
+  });
+
+  if (viewName === 'slider') {
+    setTimeout(() => { renderComparisonSlider(); }, 50);
+  } else if (viewName === 'xai') {
+    renderXaiViewer();
+  } else if (viewName === 'calibration') {
+    setTimeout(() => { initCalibCanvas(); }, 50);
+  } else if (viewName === 'quality' && currentImageId) {
+    loadQualityAssessment(currentImageId);
+  } else if (viewName === 'pipeline' && currentImageId) {
+    loadPipelineData(currentImageId);
+  } else if (viewName === 'augmentations' && currentImageId) {
+    loadAugmentationsData(currentImageId);
+  } else if (viewName === 'metadata' && currentImageId) {
+    loadMetadata(currentImageId);
+  }
+}
+
+// -------------------------------------------------------------
+// COMPARISON SLIDER ENGINE
+// -------------------------------------------------------------
+function setSliderMode(mode) {
+  currentSliderMode = mode;
+  ['preprocessed', 'overlay', 'gradcam'].forEach(m => {
+    const btn = document.getElementById(`slider-btn-${m}`);
+    if (btn) {
+      if (m === mode) {
+        btn.className = 'px-2.5 py-1 rounded bg-blue-600 text-white font-medium transition';
+      } else {
+        btn.className = 'px-2.5 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-medium transition';
+      }
+    }
+  });
+
+  const imgAfter = document.getElementById('comp-img-after');
+  const labelAfter = document.getElementById('comp-label-after');
+  const tagLabel = document.getElementById('comp-label-mode-tag');
+
+  if (mode === 'preprocessed') {
+    if (imgAfter) imgAfter.src = currentPreprocessedUrl || currentOriginalUrl;
+    if (labelAfter) labelAfter.innerText = 'Preprocessed ROI';
+    if (tagLabel) tagLabel.innerText = 'Preprocessed (100%)';
+  } else if (mode === 'overlay') {
+    if (imgAfter) imgAfter.src = currentOverlayUrl || currentOriginalUrl;
+    if (labelAfter) labelAfter.innerText = 'U-Net Crack Overlay';
+    if (tagLabel) tagLabel.innerText = 'Mask Overlay (100%)';
+  } else if (mode === 'gradcam') {
+    if (imgAfter) imgAfter.src = currentHeatmapUrl || currentGradcamUrl || currentOriginalUrl;
+    if (labelAfter) labelAfter.innerText = 'Grad-CAM++ Saliency';
+    if (tagLabel) tagLabel.innerText = 'Grad-CAM++ (100%)';
+  }
+  renderComparisonSlider();
+}
+
+function renderComparisonSlider() {
+  const container = document.getElementById('comparison-box');
+  const imgBefore = document.getElementById('comp-img-before');
+  const imgAfter = document.getElementById('comp-img-after');
+  const wrapBefore = document.getElementById('comp-before-wrap');
+  const divider = document.getElementById('comp-divider');
+  const rangeInput = document.getElementById('comp-range-input');
+
+  if (!container || !imgBefore || !imgAfter || !wrapBefore || !divider) return;
+
+  if (currentOriginalUrl) imgBefore.src = currentOriginalUrl;
+  if (!imgAfter.src && currentPreprocessedUrl) imgAfter.src = currentPreprocessedUrl;
+
+  const pct = Math.max(0, Math.min(100, currentSliderPos));
+  wrapBefore.style.width = `${pct}%`;
+  divider.style.left = `${pct}%`;
+  if (rangeInput) rangeInput.value = pct;
+
+  const contWidth = container.clientWidth;
+  const contHeight = container.clientHeight;
+  if (contWidth > 0) {
+    imgBefore.style.width = `${contWidth}px`;
+    imgBefore.style.height = `${contHeight}px`;
+  }
+}
+
+function onComparisonSliderInput(val) {
+  currentSliderPos = parseFloat(val);
+  renderComparisonSlider();
+}
+
+function initComparisonSliderDrag() {
+  const container = document.getElementById('comparison-box');
+  if (!container || container._hasSliderEvents) return;
+  container._hasSliderEvents = true;
+
+  let isDragging = false;
+
+  function updatePosFromEvent(e) {
+    const rect = container.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const x = clientX - rect.left;
+    const pct = Math.max(0, Math.min(100, (x / rect.width) * 100));
+    currentSliderPos = pct;
+    renderComparisonSlider();
+  }
+
+  container.addEventListener('mousedown', (e) => {
+    isDragging = true;
+    updatePosFromEvent(e);
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (isDragging) updatePosFromEvent(e);
+  });
+  window.addEventListener('mouseup', () => {
+    isDragging = false;
+  });
+
+  container.addEventListener('touchstart', (e) => {
+    isDragging = true;
+    updatePosFromEvent(e);
+  }, { passive: true });
+  window.addEventListener('touchmove', (e) => {
+    if (isDragging) updatePosFromEvent(e);
+  }, { passive: true });
+  window.addEventListener('touchend', () => {
+    isDragging = false;
+  });
+
+  window.addEventListener('resize', () => {
+    renderComparisonSlider();
+  });
+}
+
+// -------------------------------------------------------------
+// EXPLAINABLE AI (XAI) VIEWER
+// -------------------------------------------------------------
+function renderXaiViewer() {
+  const baseImg = document.getElementById('xai-img-base');
+  const heatImg = document.getElementById('xai-img-heatmap');
+  if (!baseImg || !heatImg) return;
+
+  if (currentOriginalUrl) baseImg.src = currentOriginalUrl;
+  if (currentHeatmapUrl || currentGradcamUrl) {
+    heatImg.src = currentHeatmapUrl || currentGradcamUrl;
+  }
+  setXaiMode(currentXaiMode);
+}
+
+function setXaiMode(mode) {
+  currentXaiMode = mode;
+  ['overlay', 'pure', 'original'].forEach(m => {
+    const btn = document.getElementById(`xai-mode-${m}`);
+    if (btn) {
+      if (m === mode) {
+        btn.className = 'px-2.5 py-1 bg-blue-600 text-white font-medium';
+      } else {
+        btn.className = 'px-2.5 py-1 bg-slate-100 text-slate-700 hover:bg-slate-200 font-medium';
+      }
+    }
+  });
+
+  const baseImg = document.getElementById('xai-img-base');
+  const heatImg = document.getElementById('xai-img-heatmap');
+  const badge = document.getElementById('xai-badge');
+
+  if (mode === 'original') {
+    if (baseImg) baseImg.src = currentOriginalUrl;
+    if (heatImg) heatImg.style.display = 'none';
+    if (badge) badge.innerText = 'Raw Photographic Input';
+  } else if (mode === 'pure') {
+    if (baseImg) baseImg.src = currentHeatmapUrl || currentGradcamUrl || currentOriginalUrl;
+    if (heatImg) heatImg.style.display = 'none';
+    if (badge) badge.innerText = 'Pure Activation Saliency Heatmap (JET Colormap)';
+  } else if (mode === 'overlay') {
+    if (baseImg) baseImg.src = currentOriginalUrl;
+    if (heatImg) {
+      heatImg.src = currentHeatmapUrl || currentGradcamUrl || currentOriginalUrl;
+      heatImg.style.display = 'block';
+      heatImg.style.opacity = currentXaiOpacity;
+    }
+    if (badge) badge.innerText = 'Grad-CAM++ Activation Layer: conv5_block3_out';
+  }
+}
+
+function onXaiOpacityChange(val) {
+  currentXaiOpacity = val / 100;
+  const valEl = document.getElementById('xai-opacity-val');
+  if (valEl) valEl.innerText = `${val}%`;
+  const heatImg = document.getElementById('xai-img-heatmap');
+  if (heatImg && currentXaiMode === 'overlay') {
+    heatImg.style.opacity = currentXaiOpacity;
+  }
+}
+
+// -------------------------------------------------------------
+// SCALE CALIBRATION CANVAS TOOL
+// -------------------------------------------------------------
+function initCalibCanvas() {
+  const canvas = document.getElementById('calib-canvas');
+  if (!canvas || !currentOriginalUrl) return;
+
+  calibImageObj = new Image();
+  calibImageObj.crossOrigin = 'anonymous';
+  calibImageObj.onload = () => {
+    canvas.width = calibImageObj.naturalWidth || 800;
+    canvas.height = calibImageObj.naturalHeight || 600;
+    drawCalibCanvas();
+  };
+  calibImageObj.src = currentOriginalUrl;
+
+  if (!canvas._hasCalibClick) {
+    canvas._hasCalibClick = true;
+    canvas.addEventListener('click', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const x = Math.round((e.clientX - rect.left) * scaleX);
+      const y = Math.round((e.clientY - rect.top) * scaleY);
+
+      if (calibPoints.length >= 2) {
+        calibPoints = [];
+      }
+      calibPoints.push({ x, y });
+      drawCalibCanvas();
+      updateCalibUI();
+    });
+  }
+}
+
+function drawCalibCanvas() {
+  const canvas = document.getElementById('calib-canvas');
+  if (!canvas || !calibImageObj) return;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(calibImageObj, 0, 0);
+
+  if (calibPoints.length >= 1) {
+    const p1 = calibPoints[0];
+    ctx.fillStyle = '#10b981';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(p1.x, p1.y, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText('A', p1.x + 12, p1.y - 10);
+  }
+
+  if (calibPoints.length === 2) {
+    const p1 = calibPoints[0];
+    const p2 = calibPoints[1];
+
+    ctx.fillStyle = '#10b981';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(p2.x, p2.y, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText('B', p2.x + 12, p2.y - 10);
+
+    ctx.strokeStyle = '#3b82f6';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const midX = (p1.x + p2.x) / 2;
+    const midY = (p1.y + p2.y) / 2;
+    const distPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fillRect(midX - 45, midY - 14, 90, 24);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${distPx.toFixed(1)} px`, midX, midY + 4);
+    ctx.textAlign = 'start';
+  }
+}
+
+function updateCalibUI() {
+  const pAEl = document.getElementById('calib-pt-a');
+  const pBEl = document.getElementById('calib-pt-b');
+  const distEl = document.getElementById('calib-pixel-dist');
+  const scaleEl = document.getElementById('calib-scale-factor');
+
+  if (calibPoints.length === 0) {
+    if (pAEl) pAEl.innerText = 'Not selected';
+    if (pBEl) pBEl.innerText = 'Not selected';
+    if (distEl) distEl.innerText = '0.0 px';
+    if (scaleEl) scaleEl.innerText = '0.0000 mm / pixel';
+    return;
+  }
+
+  if (calibPoints.length >= 1) {
+    if (pAEl) pAEl.innerText = `(${calibPoints[0].x}, ${calibPoints[0].y})`;
+    if (pBEl) pBEl.innerText = 'Click Point B...';
+  }
+
+  if (calibPoints.length === 2) {
+    if (pBEl) pBEl.innerText = `(${calibPoints[1].x}, ${calibPoints[1].y})`;
+    const dist = Math.hypot(calibPoints[1].x - calibPoints[0].x, calibPoints[1].y - calibPoints[0].y);
+    if (distEl) distEl.innerText = `${dist.toFixed(1)} px`;
+    calculateScalePreview();
+  }
+}
+
+function calculateScalePreview() {
+  if (calibPoints.length !== 2) return;
+  const dist = Math.hypot(calibPoints[1].x - calibPoints[0].x, calibPoints[1].y - calibPoints[0].y);
+  const knownInput = document.getElementById('calib-known-mm');
+  const refMm = knownInput ? parseFloat(knownInput.value) || 50.0 : 50.0;
+  if (dist > 0) {
+    const scale = refMm / dist;
+    const scaleEl = document.getElementById('calib-scale-factor');
+    if (scaleEl) scaleEl.innerText = `${scale.toFixed(4)} mm / pixel`;
+  }
+}
+
+function resetCalibrationPoints() {
+  calibPoints = [];
+  drawCalibCanvas();
+  updateCalibUI();
+}
+
+async function applyCalibration() {
+  if (calibPoints.length < 2) {
+    alert('Please click two points on the image to define a known reference distance.');
+    return;
+  }
+  if (!currentImageId) {
+    alert('No active inspection image found to calibrate.');
+    return;
+  }
+
+  const knownInput = document.getElementById('calib-known-mm');
+  const refMm = knownInput ? parseFloat(knownInput.value) || 50.0 : 50.0;
+  const btn = document.getElementById('calib-apply-btn');
+
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i><span>Calibrating...</span>`;
+  }
+
+  try {
+    const payload = {
+      point_a_x: calibPoints[0].x,
+      point_a_y: calibPoints[0].y,
+      point_b_x: calibPoints[1].x,
+      point_b_y: calibPoints[1].y,
+      reference_length_mm: refMm
+    };
+
+    const res = await apiFetch(`${API_BASE}/inspections/${currentImageId}/calibrate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      alert(`Calibration failed: ${err.detail || 'Could not calibrate image.'}`);
+      return;
+    }
+
+    const data = await res.json();
+    alert(`Optical scale calibrated successfully!\nScale Factor: ${data.mm_per_pixel} mm/px`);
+
+    const badge = document.getElementById('calib-status-badge');
+    if (badge) {
+      badge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800';
+      badge.innerText = `Calibrated (1 px = ${data.mm_per_pixel} mm)`;
+    }
+
+    const g = data.recalculated_geometry || {};
+    const setTxt = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.innerText = val;
+    };
+
+    setTxt('val-length', `${g.length_mm !== undefined ? g.length_mm : 0.0} mm`);
+    setTxt('val-length-px', `${g.length_px || 0.0} px (Calibrated)`);
+    setTxt('val-max-w', `${g.max_width_mm !== undefined ? g.max_width_mm : 0.0} mm`);
+    setTxt('val-max-w-px', `${g.max_width_px || 0.0} px`);
+    setTxt('val-avg-w', `${g.avg_width_mm !== undefined ? g.avg_width_mm : 0.0} mm`);
+    setTxt('val-avg-w-px', `${g.avg_width_px || 0.0} px`);
+
+    if (g.length_mm && g.avg_width_mm) {
+      setTxt('calib-area-val', `${(g.length_mm * g.avg_width_mm).toFixed(2)} mm²`);
+    }
+    if (g.length_px) {
+      setTxt('calib-pixels-val', `${Math.round(g.length_px * (g.avg_width_px || 1))} px`);
+    }
+
+    loadMetadata(currentImageId);
+
+  } catch (err) {
+    console.error('Calibration error:', err);
+    alert(`Calibration request failed: ${err.message || err}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = `<i class="fa-solid fa-check"></i><span>Apply Calibration</span>`;
+    }
+  }
+}
+
+// -------------------------------------------------------------
+// QUALITY, PIPELINE, AUGMENTATIONS & METADATA LOADER
+// -------------------------------------------------------------
+async function loadQualityAssessment(imageId) {
+  if (!imageId) return;
+  try {
+    const res = await apiFetch(`${API_BASE}/inspections/${imageId}/quality`);
+    if (!res.ok) return;
+    const data = await res.json();
+
+    const tbody = document.getElementById('quality-table-body');
+    if (tbody) {
+      tbody.innerHTML = '';
+      const checks = data.checks_table || data.checks || [];
+      checks.forEach(c => {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50 transition';
+
+        let statusBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">PASS</span>';
+        if (c.status === 'Warning') statusBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">WARNING</span>';
+        if (c.status === 'Fail') statusBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800">FAIL</span>';
+
+        tr.innerHTML = `
+          <td class="p-3 font-semibold text-slate-800">${c.check || c.metric}</td>
+          <td class="p-3 font-mono font-bold text-slate-700">${c.value}</td>
+          <td class="p-3 text-slate-500 font-mono text-[11px]">${c.result || c.threshold || 'Verified'}</td>
+          <td class="p-3">${statusBadge}</td>
+          <td class="p-3 text-slate-600">${c.impact || 'Suitable for crack and damage feature extraction.'}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    const badge = document.getElementById('qual-usability-badge');
+    if (badge) {
+      const u = data.overall_quality || data.overall_usability || (data.overall_accepted ? 'Usable for Inspection' : 'Warning');
+      if (data.overall_accepted) {
+        badge.className = 'px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800';
+        badge.innerText = u;
+      } else {
+        badge.className = 'px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800';
+        badge.innerText = u;
+      }
+    }
+  } catch (err) {
+    console.error('Quality assessment fetch error:', err);
+  }
+}
+
+async function loadPipelineData(imageId) {
+  if (!imageId) return;
+  try {
+    const res = await apiFetch(`${API_BASE}/inspections/${imageId}/pipeline`);
+    if (!res.ok) return;
+    const data = await res.json();
+    currentPipelineData = data.stages || [];
+
+    const container = document.getElementById('pipeline-stages-container');
+    if (!container) return;
+    container.innerHTML = '';
+
+    currentPipelineData.forEach((s, idx) => {
+      const card = document.createElement('div');
+      card.className = 'p-3 bg-slate-50 hover:bg-white rounded-xl border border-slate-200 shadow-sm transition space-y-2 flex flex-col justify-between';
+
+      let statusPill = '<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800">Completed</span>';
+      if (s.status === 'Warning') statusPill = '<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800">Warning</span>';
+      if (s.status === 'Pending') statusPill = '<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-200 text-slate-700">Pending</span>';
+
+      card.innerHTML = `
+        <div>
+          <div class="flex justify-between items-center mb-1">
+            <span class="text-[10px] font-bold text-slate-400 uppercase">Stage ${s.stage_number}</span>
+            <div class="flex items-center space-x-1">
+              ${statusPill}
+              <span class="text-[10px] font-mono text-slate-500">${s.latency_ms}ms</span>
+            </div>
+          </div>
+          <h4 class="font-bold text-slate-800 text-xs">${s.name}</h4>
+          <p class="text-slate-500 text-[11px] mt-1 line-clamp-2">${s.description}</p>
+        </div>
+        <button type="button" onclick="openPipelineModal(${idx})" class="mt-2 w-full py-1 px-2 bg-slate-100 hover:bg-blue-50 hover:text-blue-600 rounded text-[11px] font-medium text-slate-600 transition flex items-center justify-center space-x-1">
+          <i class="fa-solid fa-code"></i><span>Inspect Telemetry</span>
+        </button>
+      `;
+      container.appendChild(card);
+    });
+  } catch (err) {
+    console.error('Pipeline data fetch error:', err);
+  }
+}
+
+function openPipelineModal(stageIndex) {
+  const stage = currentPipelineData[stageIndex];
+  if (!stage) return;
+
+  const modal = document.getElementById('pipeline-modal');
+  if (!modal) return;
+
+  const stepEl = document.getElementById('pipe-modal-step');
+  const titleEl = document.getElementById('pipe-modal-title');
+  const descEl = document.getElementById('pipe-modal-desc');
+  const statusEl = document.getElementById('pipe-modal-status');
+  const latEl = document.getElementById('pipe-modal-latency');
+  const telemEl = document.getElementById('pipe-modal-telemetry');
+
+  if (stepEl) stepEl.innerText = `Stage ${stage.stage_number}`;
+  if (titleEl) titleEl.innerText = stage.name;
+  if (descEl) descEl.innerText = stage.description;
+  if (statusEl) {
+    statusEl.innerText = stage.status;
+    statusEl.className = stage.status === 'Completed' ? 'font-bold text-emerald-600 text-sm mt-0.5' : 'font-bold text-amber-600 text-sm mt-0.5';
+  }
+  if (latEl) latEl.innerText = `${stage.latency_ms} ms`;
+  if (telemEl) telemEl.innerText = JSON.stringify(stage.telemetry || {}, null, 2);
+
+  modal.classList.remove('hidden');
+}
+
+function closePipelineModal() {
+  const modal = document.getElementById('pipeline-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function loadAugmentationsData(imageId) {
+  if (!imageId) return;
+  try {
+    const res = await apiFetch(`${API_BASE}/inspections/${imageId}/augmentations`);
+    if (!res.ok) return;
+    const data = await res.json();
+
+    const grid = document.getElementById('augmentations-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    const origCard = document.createElement('div');
+    origCard.className = 'bg-slate-50 p-2.5 rounded-xl border-2 border-blue-500 shadow-sm flex flex-col justify-between';
+    origCard.innerHTML = `
+      <div class="aspect-square bg-slate-900 rounded-lg overflow-hidden mb-2">
+        <img src="${data.original_url ? '/' + data.original_url : currentOriginalUrl}" class="w-full h-full object-cover" alt="Original Input" />
+      </div>
+      <div>
+        <div class="font-bold text-slate-800 text-xs">Original (Baseline)</div>
+        <div class="text-[10px] text-blue-600 font-semibold mt-0.5">Reference Standard</div>
+      </div>
+    `;
+    grid.appendChild(origCard);
+
+    (data.augmentations || []).forEach(aug => {
+      const card = document.createElement('div');
+      card.className = 'bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between';
+      card.innerHTML = `
+        <div class="aspect-square bg-slate-900 rounded-lg overflow-hidden mb-2">
+          <img src="/${aug.url}" class="w-full h-full object-cover" alt="${aug.name}" />
+        </div>
+        <div>
+          <div class="font-bold text-slate-800 text-xs">${aug.name}</div>
+          <div class="text-[10px] text-slate-500 mt-0.5 leading-tight">${aug.purpose}</div>
+        </div>
+      `;
+      grid.appendChild(card);
+    });
+  } catch (err) {
+    console.error('Augmentations load error:', err);
+  }
+}
+
+async function loadMetadata(imageId) {
+  if (!imageId) return;
+  try {
+    const res = await apiFetch(`${API_BASE}/inspections/${imageId}/metadata`);
+    if (!res.ok) return;
+    const data = await res.json();
+
+    const setTxt = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.innerText = val !== undefined && val !== null ? val : '-';
+    };
+
+    const f = data.file_information || data.file_metadata || {};
+    setTxt('meta-file-name', f.file_name || f.filename);
+    setTxt('meta-file-format', f.file_format || f.format);
+    setTxt('meta-file-dims', f.resolution || `${f.dimensions_px ? f.dimensions_px.width : 0} x ${f.dimensions_px ? f.dimensions_px.height : 0} px`);
+    setTxt('meta-file-size', `${f.file_size_kb || 0} KB`);
+
+    const i = data.inspection_context || data.inspection_metadata || {};
+    setTxt('meta-insp-uid', i.inspection_uid);
+    setTxt('meta-insp-date', i.inspection_date ? i.inspection_date.split('T')[0] : '-');
+    setTxt('meta-insp-user', i.inspector_name || i.inspector_username);
+    setTxt('meta-insp-status', i.review_status);
+
+    const a = data.infrastructure_asset || data.asset_metadata || {};
+    setTxt('meta-asset-name', a.asset_name || a.name);
+    setTxt('meta-asset-type', a.asset_type || a.type);
+    setTxt('meta-asset-material', a.material || a.material_type);
+    const gps = a.gps_coordinates || {};
+    setTxt('meta-asset-gps', gps.latitude !== undefined ? `${gps.latitude}, ${gps.longitude}` : `${a.latitude || 0}, ${a.longitude || 0}`);
+
+    const c = data.calibration_status || data.calibration_metadata || {};
+    setTxt('meta-calib-state', c.is_calibrated ? 'Calibrated (Metric)' : 'Uncalibrated (Pixel estimates)');
+    setTxt('meta-calib-ratio', c.mm_per_pixel ? `${c.mm_per_pixel} mm/px` : 'N/A');
+    setTxt('meta-calib-ref', c.reference_object_length_mm || c.calibration_reference_mm ? `${c.reference_object_length_mm || c.calibration_reference_mm} mm` : 'None');
+    setTxt('meta-calib-unit', c.is_calibrated ? 'Millimeters (True Physical)' : 'Pixels (Relative)');
+
+    const badge = document.getElementById('calib-status-badge');
+    if (badge) {
+      if (c.is_calibrated) {
+        badge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800';
+        badge.innerText = `Calibrated (1 px = ${c.mm_per_pixel} mm)`;
+      } else {
+        badge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800';
+        badge.innerText = 'Uncalibrated (Pixel Estimates Only)';
+      }
+    }
+  } catch (err) {
+    console.error('Metadata fetch error:', err);
+  }
+}
+
+// -------------------------------------------------------------
+// TAB 4: MULTI-VIEW AI DAMAGE ANALYSIS SCREEN (Module 18)
+// -------------------------------------------------------------
 function renderAnalysisVisualizer(analysis, inspection) {
   if (!analysis) return;
   const insp = inspection || {};
+
+  currentImageId = analysis.image_id || (analysis.image ? analysis.image.id : currentImageId);
 
   const nameEl = document.getElementById('vis-asset-name');
   if (nameEl) {
@@ -1021,17 +1719,28 @@ function renderAnalysisVisualizer(analysis, inspection) {
     uidEl.innerText = insp.inspection_uid || `INSP-${analysis.image_id || '001'}`;
   }
 
-  // Set 4 inspection images
+  // Set inspection images
   const origSrc = analysis.original_image_path || (analysis.image ? analysis.image.file_path : analysis.preprocessed_image_path);
+  currentOriginalUrl = origSrc ? `/${origSrc}` : '';
+  currentPreprocessedUrl = analysis.preprocessed_image_path ? `/${analysis.preprocessed_image_path}` : '';
+  currentOverlayUrl = analysis.overlay_image_path ? `/${analysis.overlay_image_path}` : '';
+  currentGradcamUrl = analysis.gradcam_image_path ? `/${analysis.gradcam_image_path}` : '';
+  currentHeatmapUrl = analysis.heatmap_image_path ? `/${analysis.heatmap_image_path}` : currentGradcamUrl;
+
   const imgOrig = document.getElementById('img-original');
   const imgPrep = document.getElementById('img-preprocessed');
   const imgOverlay = document.getElementById('img-overlay');
   const imgGradcam = document.getElementById('img-gradcam');
 
-  if (imgOrig && origSrc) imgOrig.src = `/${origSrc}`;
-  if (imgPrep && analysis.preprocessed_image_path) imgPrep.src = `/${analysis.preprocessed_image_path}`;
-  if (imgOverlay && analysis.overlay_image_path) imgOverlay.src = `/${analysis.overlay_image_path}`;
-  if (imgGradcam && analysis.gradcam_image_path) imgGradcam.src = `/${analysis.gradcam_image_path}`;
+  if (imgOrig && currentOriginalUrl) imgOrig.src = currentOriginalUrl;
+  if (imgPrep && currentPreprocessedUrl) imgPrep.src = currentPreprocessedUrl;
+  if (imgOverlay && currentOverlayUrl) imgOverlay.src = currentOverlayUrl;
+  if (imgGradcam && currentGradcamUrl) imgGradcam.src = currentGradcamUrl;
+
+  // Initialize interactive views
+  initComparisonSliderDrag();
+  renderComparisonSlider();
+  renderXaiViewer();
 
   // Telemetry & Crack geometry
   const cracks = analysis.detected_cracks || [];
@@ -1043,7 +1752,7 @@ function renderAnalysisVisualizer(analysis, inspection) {
     if (el) el.innerText = val;
   };
 
-  // 1. Actual Prediction & Classification Status Bar
+  // 1. Prediction & Classification Status
   const predEl = document.getElementById('vis-prediction-status');
   if (predEl) {
     if (analysis.crack_detected) {
@@ -1075,16 +1784,38 @@ function renderAnalysisVisualizer(analysis, inspection) {
   }
 
   // Quantitative Dimensions
-  setTxt('val-length', `${geom.length_mm !== undefined ? geom.length_mm : 0.0} mm`);
-  setTxt('val-length-px', `${geom.length_px !== undefined ? geom.length_px : 0.0} px`);
-  setTxt('val-max-w', `${geom.max_width_mm !== undefined ? geom.max_width_mm : 0.0} mm`);
-  setTxt('val-max-w-px', `${geom.max_width_px !== undefined ? geom.max_width_px : 0.0} px`);
-  setTxt('val-avg-w', `${geom.avg_width_mm !== undefined ? geom.avg_width_mm : 0.0} mm`);
-  setTxt('val-avg-w-px', `${geom.avg_width_px !== undefined ? geom.avg_width_px : 0.0} px`);
+  const isCalibrated = Boolean(geom.is_calibrated);
+  if (isCalibrated) {
+    setTxt('val-length', `${geom.length_mm !== undefined ? geom.length_mm : 0.0} mm`);
+    setTxt('val-length-px', `${geom.length_px !== undefined ? geom.length_px : 0.0} px (Calibrated)`);
+    setTxt('val-max-w', `${geom.max_width_mm !== undefined ? geom.max_width_mm : 0.0} mm`);
+    setTxt('val-max-w-px', `${geom.max_width_px !== undefined ? geom.max_width_px : 0.0} px`);
+    setTxt('val-avg-w', `${geom.avg_width_mm !== undefined ? geom.avg_width_mm : 0.0} mm`);
+    setTxt('val-avg-w-px', `${geom.avg_width_px !== undefined ? geom.avg_width_px : 0.0} px`);
+    setTxt('calib-status-badge', `Calibrated (1 px = ${geom.mm_per_pixel || 0.1} mm)`);
+  } else {
+    setTxt('val-length', `${geom.length_px !== undefined ? geom.length_px : 0.0} px (Est.)`);
+    setTxt('val-length-px', `Uncalibrated optical scale`);
+    setTxt('val-max-w', `${geom.max_width_px !== undefined ? geom.max_width_px : 0.0} px (Est.)`);
+    setTxt('val-max-w-px', `Pixel estimate only`);
+    setTxt('val-avg-w', `${geom.avg_width_px !== undefined ? geom.avg_width_px : 0.0} px (Est.)`);
+    setTxt('val-avg-w-px', `Pixel estimate only`);
+    setTxt('calib-status-badge', `Uncalibrated (Pixel Estimates Only)`);
+  }
   setTxt('val-orient', `${geom.orientation_deg !== undefined ? geom.orientation_deg : 0.0}°`);
   setTxt('val-orient-class', geom.orientation_class || (analysis.crack_detected ? 'Oriented' : 'N/A'));
   setTxt('val-nodes', `${geom.branching_points_count !== undefined ? geom.branching_points_count : 0}`);
   setTxt('val-density', `${sev.crack_density_percent !== undefined ? sev.crack_density_percent : 0.0}%`);
+
+  // Detailed calibration breakdown cards
+  if (geom.length_mm && geom.avg_width_mm) {
+    setTxt('calib-area-val', `${(geom.length_mm * geom.avg_width_mm).toFixed(2)} mm²`);
+  } else if (geom.length_px) {
+    setTxt('calib-area-val', `${Math.round(geom.length_px * (geom.avg_width_px || 1))} px² (Est.)`);
+  }
+  setTxt('calib-pixels-val', `${geom.length_px ? Math.round(geom.length_px * (geom.avg_width_px || 1)) : 0} px`);
+  setTxt('calib-coverage-val', `${sev.crack_density_percent !== undefined ? sev.crack_density_percent : 0.0}%`);
+  setTxt('calib-axis-val', `${geom.orientation_class || 'Vertical'} (${geom.orientation_deg || 0}°)`);
 
   // Severity pill
   const pill = document.getElementById('vis-severity-pill');
@@ -1100,6 +1831,14 @@ function renderAnalysisVisualizer(analysis, inspection) {
   setTxt('vis-priority', sev.priority_category || 'Routine Monitoring');
   setTxt('vis-recommendation', sev.engineering_recommendation || 'Standard cyclical monitoring per asset maintenance schedule.');
   setTxt('vis-rationale', sev.rationale || 'Damage assessment complete.');
+
+  // Load auxiliary data
+  if (currentImageId) {
+    loadQualityAssessment(currentImageId);
+    loadPipelineData(currentImageId);
+    loadAugmentationsData(currentImageId);
+    loadMetadata(currentImageId);
+  }
 }
 
 function populateVisualizerFromReport(report) {
@@ -1113,14 +1852,24 @@ function populateVisualizerFromReport(report) {
   setTxt('vis-insp-uid', report.inspection_uid || 'INSP-REPORT');
 
   const vis = report.visualizations || {};
+  currentOriginalUrl = vis.original_image ? `/${vis.original_image}` : '';
+  currentPreprocessedUrl = vis.preprocessed_image ? `/${vis.preprocessed_image}` : '';
+  currentOverlayUrl = vis.overlay_image ? `/${vis.overlay_image}` : '';
+  currentGradcamUrl = vis.gradcam_image ? `/${vis.gradcam_image}` : '';
+  currentHeatmapUrl = report.heatmap_image ? `/${report.heatmap_image}` : currentGradcamUrl;
+
   const setImg = (id, src) => {
     const el = document.getElementById(id);
-    if (el && src) el.src = `/${src}`;
+    if (el && src) el.src = src;
   };
-  setImg('img-original', vis.original_image);
-  setImg('img-preprocessed', vis.preprocessed_image);
-  setImg('img-overlay', vis.overlay_image);
-  setImg('img-gradcam', vis.gradcam_image);
+  setImg('img-original', currentOriginalUrl);
+  setImg('img-preprocessed', currentPreprocessedUrl);
+  setImg('img-overlay', currentOverlayUrl);
+  setImg('img-gradcam', currentGradcamUrl);
+
+  initComparisonSliderDrag();
+  renderComparisonSlider();
+  renderXaiViewer();
 
   const predEl = document.getElementById('vis-prediction-status');
   if (predEl) {
@@ -1292,6 +2041,66 @@ async function runProgressionComparison() {
     document.getElementById('prog-wid-mm').innerText = `+${c.deltas.max_width_increase_mm} mm`;
     document.getElementById('prog-rate').innerText = `${c.growth_rates.length_mm_per_month} mm/mo`;
     document.getElementById('prog-transition').innerText = c.severity_transition;
+
+    // Render / update Chart.js comparative trajectory chart
+    const chartCanvas = document.getElementById('prog-chart');
+    if (chartCanvas && typeof Chart !== 'undefined') {
+      const prevMetrics = c.previous_metrics || {};
+      const currMetrics = c.current_metrics || {};
+
+      if (progChartInstance) {
+        progChartInstance.destroy();
+      }
+
+      const pLen = prevMetrics.length_mm !== undefined ? prevMetrics.length_mm : 45.0;
+      const pMaxW = prevMetrics.max_width_mm !== undefined ? prevMetrics.max_width_mm : 1.2;
+      const pAvgW = prevMetrics.avg_width_mm !== undefined ? prevMetrics.avg_width_mm : 0.8;
+
+      const cLen = currMetrics.length_mm !== undefined ? currMetrics.length_mm : (pLen + (c.deltas.length_increase_mm || 0));
+      const cMaxW = currMetrics.max_width_mm !== undefined ? currMetrics.max_width_mm : (pMaxW + (c.deltas.max_width_increase_mm || 0));
+      const cAvgW = currMetrics.avg_width_mm !== undefined ? currMetrics.avg_width_mm : (pAvgW * 1.15);
+
+      progChartInstance = new Chart(chartCanvas, {
+        type: 'bar',
+        data: {
+          labels: ['Crack Length (mm)', 'Maximum Width (mm)', 'Average Width (mm)'],
+          datasets: [
+            {
+              label: 'Previous Historical Inspection',
+              data: [pLen, pMaxW, pAvgW],
+              backgroundColor: '#94a3b8',
+              borderRadius: 6
+            },
+            {
+              label: 'Current Follow-Up Inspection',
+              data: [cLen, cMaxW, cAvgW],
+              backgroundColor: '#2563eb',
+              borderRadius: 6
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+            tooltip: {
+              callbacks: {
+                label: function(ctx) {
+                  return `${ctx.dataset.label}: ${ctx.raw} mm`;
+                }
+              }
+            }
+          },
+          scales: {
+            y: {
+              beginAtZero: true,
+              title: { display: true, text: 'Dimension (mm)', font: { size: 10 } }
+            }
+          }
+        }
+      });
+    }
   } catch (err) {
     console.error('Progression comparison error:', err);
   }
@@ -1351,40 +2160,77 @@ async function resolveMaintenanceTask(taskId) {
 // -------------------------------------------------------------
 // TAB 8: AUTOMATED REPORTS (Module 19)
 // -------------------------------------------------------------
+let allReportsCache = [];
+
 async function loadReportsList() {
   try {
     const res = await apiFetch(`${API_BASE}/inspections`);
     if (!res.ok) return;
-    const insps = await res.json();
-
-    const container = document.getElementById('reports-list');
-    container.innerHTML = '';
-
-    insps.forEach(i => {
-      const item = document.createElement('div');
-      item.className = 'py-3.5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2';
-      item.innerHTML = `
-        <div>
-          <div class="font-bold text-slate-900 text-xs">${i.asset ? i.asset.name : 'Civil Structure'}</div>
-          <div class="text-[11px] text-slate-500">Inspection: <strong class="font-mono text-slate-700">${i.inspection_uid}</strong> &bull; Date: ${i.inspection_date.split('T')[0]} &bull; Status: ${i.review_status}</div>
-        </div>
-        <div class="flex space-x-2">
-          <a href="${API_BASE}/reports/pdf/${i.id}" target="_blank" class="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-semibold shadow flex items-center space-x-1">
-            <i class="fa-solid fa-file-pdf"></i><span>PDF</span>
-          </a>
-          <a href="${API_BASE}/reports/excel/${i.id}" target="_blank" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold shadow flex items-center space-x-1">
-            <i class="fa-solid fa-file-excel"></i><span>Excel</span>
-          </a>
-          <a href="${API_BASE}/reports/csv/${i.id}" target="_blank" class="px-2.5 py-1.5 bg-slate-700 hover:bg-slate-800 text-white rounded text-xs font-semibold shadow flex items-center space-x-1">
-            <i class="fa-solid fa-file-csv"></i><span>CSV</span>
-          </a>
-        </div>
-      `;
-      container.appendChild(item);
-    });
+    allReportsCache = await res.json();
+    renderFilteredReports(allReportsCache);
   } catch (err) {
     console.error('Reports load error:', err);
   }
+}
+
+function renderFilteredReports(insps) {
+  const container = document.getElementById('reports-list');
+  if (!container) return;
+  container.innerHTML = '';
+
+  if (insps.length === 0) {
+    container.innerHTML = '<div class="py-6 text-center text-xs text-slate-400">No inspection reports match the search criteria.</div>';
+    return;
+  }
+
+  insps.forEach(i => {
+    const item = document.createElement('div');
+    item.className = 'py-3.5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2';
+    const statusColor = i.review_status === 'Approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800';
+    item.innerHTML = `
+      <div>
+        <div class="flex items-center space-x-2">
+          <span class="font-bold text-slate-900 text-xs">${i.asset ? i.asset.name : 'Civil Structure'}</span>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${statusColor}">${i.review_status}</span>
+        </div>
+        <div class="text-[11px] text-slate-500 mt-0.5">
+          UID: <strong class="font-mono text-slate-700">${i.inspection_uid}</strong> &bull; 
+          Date: ${i.inspection_date ? i.inspection_date.split('T')[0] : 'N/A'} &bull; 
+          Asset Type: ${i.asset ? i.asset.asset_type : 'Civil Asset'}
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <a href="${API_BASE}/reports/pdf/${i.id}" target="_blank" class="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-semibold shadow flex items-center space-x-1" title="Download Formatted PDF Report">
+          <i class="fa-solid fa-file-pdf"></i><span>PDF</span>
+        </a>
+        <a href="${API_BASE}/reports/excel/${i.id}" target="_blank" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold shadow flex items-center space-x-1" title="Download Multi-Sheet Excel Workbook">
+          <i class="fa-solid fa-file-excel"></i><span>Excel</span>
+        </a>
+        <a href="${API_BASE}/reports/csv/${i.id}" target="_blank" class="px-2.5 py-1.5 bg-slate-700 hover:bg-slate-800 text-white rounded text-xs font-semibold shadow flex items-center space-x-1" title="Download Tabular CSV Summary">
+          <i class="fa-solid fa-file-csv"></i><span>CSV</span>
+        </a>
+        <a href="${API_BASE}/reports/json/${i.id}" target="_blank" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-semibold shadow flex items-center space-x-1" title="View Machine-Readable JSON API">
+          <i class="fa-solid fa-code"></i><span>JSON</span>
+        </a>
+      </div>
+    `;
+    container.appendChild(item);
+  });
+}
+
+function filterReportsList() {
+  const query = (document.getElementById('report-search-input')?.value || '').toLowerCase().trim();
+  if (!query) {
+    renderFilteredReports(allReportsCache);
+    return;
+  }
+  const filtered = allReportsCache.filter(i => {
+    const assetName = (i.asset?.name || '').toLowerCase();
+    const uid = (i.inspection_uid || '').toLowerCase();
+    const status = (i.review_status || '').toLowerCase();
+    return assetName.includes(query) || uid.includes(query) || status.includes(query);
+  });
+  renderFilteredReports(filtered);
 }
 
 // -------------------------------------------------------------

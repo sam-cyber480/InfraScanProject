@@ -89,26 +89,49 @@ class SurfaceDamageDetector:
                 circularity = 4 * np.pi * (area / (peri * peri + 1e-6))
                 area_cm2 = round(area * (mm_per_pixel**2) / 100.0, 3)
 
-                # Differentiate Pothole vs Concrete Spalling
-                if circularity > 0.45:
-                    cat = "Potholes"
-                    sev = "Severe" if area > 1500 else "Moderate"
-                else:
-                    cat = "Concrete spalling"
-                    sev = "Severe" if area > 1000 else "Moderate"
+                # Check for Exposed Reinforcement inside/near cavity (rebar ribbing)
+                cavity_roi = gray[by:by+bh, bx:bx+bw]
+                has_rebar = False
+                if cavity_roi.size > 0:
+                    edges = cv2.Canny(cavity_roi, 50, 150)
+                    lines = cv2.HoughLinesP(edges, 1, np.pi/180, threshold=20, minLineLength=25, maxLineGap=5)
+                    if lines is not None and len(lines) >= 2:
+                        has_rebar = True
 
-                defects.append({
-                    "defect_category": cat,
-                    "bbox_x": int(bx),
-                    "bbox_y": int(by),
-                    "bbox_w": int(bw),
-                    "bbox_h": int(bh),
-                    "confidence": 0.88,
-                    "severity_level": sev,
-                    "area_px": float(area),
-                    "area_cm2": area_cm2,
-                    "description": f"Chipped structural cavity / {cat.lower()} defect."
-                })
+                if has_rebar:
+                    defects.append({
+                        "defect_category": "Exposed reinforcement",
+                        "bbox_x": int(bx),
+                        "bbox_y": int(by),
+                        "bbox_w": int(bw),
+                        "bbox_h": int(bh),
+                        "confidence": 0.92,
+                        "severity_level": "Critical",
+                        "area_px": float(area),
+                        "area_cm2": area_cm2,
+                        "description": "Corroded structural steel reinforcement bars visible inside spalled concrete."
+                    })
+                else:
+                    # Differentiate Pothole vs Concrete Spalling
+                    if circularity > 0.45:
+                        cat = "Potholes"
+                        sev = "Severe" if area > 1500 else "Moderate"
+                    else:
+                        cat = "Concrete spalling"
+                        sev = "Severe" if area > 1000 else "Moderate"
+
+                    defects.append({
+                        "defect_category": cat,
+                        "bbox_x": int(bx),
+                        "bbox_y": int(by),
+                        "bbox_w": int(bw),
+                        "bbox_h": int(bh),
+                        "confidence": 0.88,
+                        "severity_level": sev,
+                        "area_px": float(area),
+                        "area_cm2": area_cm2,
+                        "description": f"Chipped structural cavity / {cat.lower()} defect."
+                    })
 
         # 3. Water leakage / Staining (low saturation, dark streaks)
         # Gradient along vertical axis
@@ -136,6 +159,36 @@ class SurfaceDamageDetector:
                         "area_cm2": area_cm2,
                         "description": "Vertical moisture percolation and efflorescence trail."
                     })
+
+        # 4. Material Erosion & Surface Deterioration (high localized surface roughness/texture variance)
+        laplacian = cv2.Laplacian(gray, cv2.CV_32F)
+        texture_var = cv2.GaussianBlur(np.abs(laplacian), (15, 15), 3.0)
+        rough_mask = (texture_var > 45.0).astype(np.uint8) * 255
+        if np.any(dark_mask > 0):
+            rough_mask[dark_mask > 0] = 0
+        if np.any(rust_mask > 0):
+            rough_mask[rust_mask > 0] = 0
+
+        rough_clean = cv2.morphologyEx(rough_mask, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+        rough_contours, _ = cv2.findContours(rough_clean, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for c in rough_contours:
+            area = cv2.contourArea(c)
+            if area > 900:
+                bx, by, bw, bh = cv2.boundingRect(c)
+                area_cm2 = round(area * (mm_per_pixel**2) / 100.0, 3)
+                cat = "Material erosion" if area > 2500 else "Surface deterioration"
+                defects.append({
+                    "defect_category": cat,
+                    "bbox_x": int(bx),
+                    "bbox_y": int(by),
+                    "bbox_w": int(bw),
+                    "bbox_h": int(bh),
+                    "confidence": 0.81,
+                    "severity_level": "Moderate" if area < 2500 else "Severe",
+                    "area_px": float(area),
+                    "area_cm2": area_cm2,
+                    "description": f"Abrasive surface weathering / {cat.lower()} with coarse aggregate exposure."
+                })
 
         return {
             "defects_detected_count": len(defects),

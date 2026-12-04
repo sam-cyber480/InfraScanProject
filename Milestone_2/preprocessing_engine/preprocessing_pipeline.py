@@ -110,3 +110,91 @@ class PreprocessingPipeline:
             "height": self.target_size[1],
             "width": self.target_size[0]
         }
+
+    def generate_augmentations(self, img: np.ndarray) -> Dict[str, Dict[str, Any]]:
+        """
+        Generates realistic data augmentations applied in civil defect model training:
+        1. Rotation (90 degrees clockwise)
+        2. Horizontal Flip
+        3. Vertical Flip
+        4. Brightness Variation (+35% exposure boost)
+        5. Contrast Adjustment (Gamma 0.65 dark fissure emphasis)
+        6. Zoom / Central Crop (1.25x close-up inspection scale)
+        7. Sensor Noise Injection (Zero-mean Gaussian noise)
+        """
+        h, w = img.shape[:2]
+        augs: Dict[str, Dict[str, Any]] = {}
+
+        # 1. 90-degree Rotation
+        rot90 = cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
+        if (rot90.shape[0], rot90.shape[1]) != (h, w):
+            rot90 = cv2.resize(rot90, (w, h), interpolation=cv2.INTER_AREA)
+        augs["rotation"] = {
+            "title": "90\u00b0 Clockwise Rotation",
+            "transform_type": "Geometric Transformation",
+            "description": "Simulates alternate inspection angle / camera pitch.",
+            "image": rot90
+        }
+
+        # 2. Horizontal Flip
+        h_flip = cv2.flip(img, 1)
+        augs["horizontal_flip"] = {
+            "title": "Horizontal Reflection",
+            "transform_type": "Geometric Transformation",
+            "description": "Mirrors horizontal crack vector for directional invariance.",
+            "image": h_flip
+        }
+
+        # 3. Vertical Flip
+        v_flip = cv2.flip(img, 0)
+        augs["vertical_flip"] = {
+            "title": "Vertical Reflection",
+            "transform_type": "Geometric Transformation",
+            "description": "Inverts gravity vector for vertical spall invariance.",
+            "image": v_flip
+        }
+
+        # 4. Brightness Variation (+35 luminance)
+        bright = cv2.convertScaleAbs(img, alpha=1.0, beta=40)
+        augs["brightness"] = {
+            "title": "Illumination Variation (+35%)",
+            "transform_type": "Photometric Transformation",
+            "description": "Simulates direct midday sunlight and bright field conditions.",
+            "image": bright
+        }
+
+        # 5. Contrast Adjustment (Power-law gamma compression)
+        norm_float = img.astype(np.float32) / 255.0
+        gamma_img = np.power(norm_float, 0.68)
+        contrast_adjusted = (gamma_img * 255.0).clip(0, 255).astype(np.uint8)
+        augs["contrast"] = {
+            "title": "Contrast Adjustment (Gamma 0.68)",
+            "transform_type": "Photometric Transformation",
+            "description": "Amplifies contrast gradients in low-reflection fissures.",
+            "image": contrast_adjusted
+        }
+
+        # 6. Zoom / Central Crop (1.25x scale)
+        crop_h, crop_w = int(h / 1.25), int(w / 1.25)
+        start_y, start_x = (h - crop_h) // 2, (w - crop_w) // 2
+        cropped = img[start_y:start_y + crop_h, start_x:start_x + crop_w]
+        zoomed = cv2.resize(cropped, (w, h), interpolation=cv2.INTER_LINEAR)
+        augs["zoom"] = {
+            "title": "Optical Zoom Crop (1.25x)",
+            "transform_type": "Scale Transformation",
+            "description": "Simulates close-up telephoto inspection of micro-cracks.",
+            "image": zoomed
+        }
+
+        # 7. Gaussian Noise Injection (simulates high-ISO sensor noise in dark tunnel/bridge interiors)
+        np.random.seed(42)
+        gauss_noise = np.random.normal(0, 14, img.shape).astype(np.float32)
+        noisy = np.clip(img.astype(np.float32) + gauss_noise, 0, 255).astype(np.uint8)
+        augs["noise"] = {
+            "title": "Sensor Noise Injection (\u03c3 = 14)",
+            "transform_type": "Noise Augmentation",
+            "description": "Simulates sensor noise in dark tunnel / pier interiors.",
+            "image": noisy
+        }
+
+        return augs

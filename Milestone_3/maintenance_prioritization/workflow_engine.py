@@ -23,6 +23,88 @@ PRIORITY_DEADLINES_DAYS = {
     "Routine Monitoring": 365
 }
 
+def calculate_maintenance_priority(
+    severity: str,
+    asset_type: str = "Bridges",
+    condition_score: float = 80.0,
+    progression_trend: Optional[str] = None,
+    engineer_risk_factor: float = 1.0
+) -> Dict[str, Any]:
+    """
+    Computes rigorous maintenance prioritization based on multi-factor engineering matrix from PDF Section 5 Module 16:
+    - Damage severity: Critical (45 pts), Severe (30 pts), Moderate (18 pts), Minor (6 pts)
+    - Asset Criticality: Bridges/Dams (1.30x), Tunnels/Industrial (1.20x), Buildings (1.10x), Roads (1.00x)
+    - Condition Vulnerability: (100 - condition_score) * 0.25
+    - Damage Progression Risk: Accelerating (+15 pts), Steady (+6 pts)
+    - Engineer Risk Factor: customizable multiplier [0.8 - 1.5]
+    """
+    severity_base = {
+        "Critical": 45.0,
+        "Severe": 30.0,
+        "Moderate": 18.0,
+        "Minor": 6.0,
+        "No Visible Damage": 0.0
+    }.get(severity, 15.0)
+
+    asset_multipliers = {
+        "Bridges": 1.30,
+        "Dams": 1.30,
+        "Tunnels": 1.20,
+        "Industrial structures": 1.20,
+        "Buildings": 1.10,
+        "Concrete structures": 1.05,
+        "Roads": 1.00,
+        "Retaining walls": 1.00
+    }
+    multiplier = asset_multipliers.get(asset_type, 1.0)
+    vulnerability = max(0.0, (100.0 - float(condition_score)) * 0.25)
+
+    progression_penalty = 0.0
+    if progression_trend == "Accelerating Deterioration":
+        progression_penalty = 15.0
+    elif progression_trend == "Steady Progression":
+        progression_penalty = 6.0
+
+    raw_score = (severity_base * multiplier + vulnerability + progression_penalty) * float(engineer_risk_factor)
+    final_score = round(min(100.0, max(0.0, raw_score)), 1)
+
+    if final_score >= 75.0 or severity == "Critical":
+        priority = "Urgent Engineering Review"
+        sla_days = 3
+    elif final_score >= 50.0 or severity == "Severe":
+        priority = "High Priority"
+        sla_days = 14
+    elif final_score >= 28.0 or severity == "Moderate":
+        priority = "Medium Priority"
+        sla_days = 60
+    elif final_score >= 12.0:
+        priority = "Low Priority"
+        sla_days = 180
+    else:
+        priority = "Routine Monitoring"
+        sla_days = 365
+
+    reasons = [
+        f"Base severity '{severity}' contributed {severity_base} pts with {multiplier}x {asset_type} infrastructure weighting.",
+        f"Asset condition vulnerability contributed {round(vulnerability, 1)} pts."
+    ]
+    if progression_penalty > 0:
+        reasons.append(f"Historical progression rate added {progression_penalty} pts penalty ({progression_trend}).")
+
+    return {
+        "priority_category": priority,
+        "priority_score": final_score,
+        "sla_resolution_days": sla_days,
+        "factors": {
+            "severity_base_pts": severity_base,
+            "asset_criticality_multiplier": multiplier,
+            "condition_vulnerability_pts": round(vulnerability, 1),
+            "progression_penalty_pts": progression_penalty,
+            "engineer_risk_factor": engineer_risk_factor
+        },
+        "reasoning": " ".join(reasons)
+    }
+
 def create_maintenance_task_from_assessment(
     db: Session,
     asset_id: int,

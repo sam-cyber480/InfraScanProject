@@ -150,6 +150,7 @@ class DetectedCrackOut(BaseModel):
     orientation_deg: float
     orientation_class: str
     branching_points_count: int
+    is_calibrated: Optional[bool] = False
 
     class Config:
         from_attributes = True
@@ -195,6 +196,7 @@ class AnalysisResultOut(BaseModel):
     mask_image_path: Optional[str]
     overlay_image_path: Optional[str]
     gradcam_image_path: Optional[str]
+    heatmap_image_path: Optional[str] = None
     execution_time_ms: float
     created_at: datetime
     detected_cracks: List[DetectedCrackOut] = []
@@ -291,3 +293,22 @@ class ModelVersionOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# Inspection Report Schema
+class InspectionReportOut(BaseModel):
+    id: int
+    report_uid: str
+    inspection_id: int
+    report_type: str
+    file_path: str
+    file_size_kb: float
+    generated_by_id: Optional[int]
+    overall_severity: Optional[str]
+    maintenance_priority: Optional[str]
+    summary_notes: Optional[str]
+    generated_at: datetime
+
+    class Config:
+        from_attributes = True
+
