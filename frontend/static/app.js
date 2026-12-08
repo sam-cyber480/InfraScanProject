@@ -3,14 +3,69 @@ const API_BASE = '/api/v1';
 const TOKEN_KEY = 'infrascan_jwt_token';
 const USER_KEY = 'infrascan_user_data';
 
-let currentRole = 'inspector';
+let currentRole = '';
+let currentPermissions = null;
+let permittedTabs = ['dashboard'];
 let authToken = '';
 let currentUser = null;
 let currentImageId = null;
 let currentInspectionId = 1;
 let leafletMap = null;
 let severityChartInstance = null;
+let engineerChartInstance = null;
+let maintChartInstance = null;
+let managerSeverityChartInstance = null;
+let managerTrendsChartInstance = null;
 let allAssets = [];
+let adminUsersCache = [];
+let adminPermissionsCache = [];
+
+// Role Visual Metadata (Permissions & Allowed Modules are ALWAYS loaded from backend /api/v1/auth/me/permissions)
+const ROLE_VISUAL_THEMES = {
+  inspector: {
+    gradient: 'from-blue-700 to-blue-900',
+    icon: 'fa-hard-hat',
+    badgeClass: 'bg-blue-100 text-blue-800',
+    scopeDesc: 'Field Operations: Own assigned inspections, asset scanning, image uploads & AI results.'
+  },
+  civil_eng: {
+    gradient: 'from-indigo-700 to-indigo-900',
+    icon: 'fa-compass-drafting',
+    badgeClass: 'bg-indigo-100 text-indigo-800',
+    scopeDesc: 'Structural Forensics: AI review queue, crack measurements, PE approvals & engineering reports.'
+  },
+  maint_eng: {
+    gradient: 'from-amber-600 to-orange-800',
+    icon: 'fa-wrench',
+    badgeClass: 'bg-amber-100 text-amber-900',
+    scopeDesc: 'Maintenance Operations: Assigned repair orders, defect rehabilitation notes & SLA deadlines.'
+  },
+  manager: {
+    gradient: 'from-emerald-700 to-teal-900',
+    icon: 'fa-chart-line',
+    badgeClass: 'bg-emerald-100 text-emerald-800',
+    scopeDesc: 'Portfolio Oversight: Department health, severity distribution, hotspots, maintenance & reports.'
+  },
+  admin: {
+    gradient: 'from-purple-700 to-slate-900',
+    icon: 'fa-shield-halved',
+    badgeClass: 'bg-purple-100 text-purple-800',
+    scopeDesc: 'Global Administration: Users, role permissions, model registry, audit logs & all modules.'
+  }
+};
+
+const MODULE_NAV_META = {
+  dashboard:   { label: 'Dashboard',              icon: 'fa-chart-pie' },
+  admin:       { label: 'Admin & Users',          icon: 'fa-users-gear' },
+  models:      { label: 'Model Zoo & Settings',   icon: 'fa-brain' },
+  assets:      { label: 'Infrastructure Assets',  icon: 'fa-building-columns' },
+  inspect:     { label: 'New Inspection & Upload',icon: 'fa-camera' },
+  visualizer:  { label: 'AI Analysis Visualizer', icon: 'fa-microscope' },
+  'map-view':  { label: 'Geospatial Map',         icon: 'fa-map-location-dot' },
+  progression: { label: 'Condition Progression',  icon: 'fa-clock-rotate-left' },
+  maintenance: { label: 'Maintenance & Repairs',  icon: 'fa-wrench' },
+  reports:     { label: 'Inspection Reports',     icon: 'fa-file-pdf' }
+};
 
 // Visualizer & Inspection Upgrade State
 let currentVisView = 'grid';
@@ -50,9 +105,145 @@ async function apiFetch(url, options = {}) {
   if (res.status === 401 && !url.includes('/auth/login') && !url.includes('/auth/register')) {
     console.warn('401 Unauthorized for:', url);
     handleSessionExpired();
+  } else if (res.status === 403 && !url.includes('/auth/login')) {
+    console.warn('403 Forbidden for:', url);
   }
 
   return res;
+}
+
+function showAccessDeniedBanner(message) {
+  const banner = document.getElementById('rbac-denied-banner');
+  const msgEl = document.getElementById('rbac-denied-msg');
+  if (banner && msgEl) {
+    msgEl.innerText = message || 'Your current role does not have permission to access this module.';
+    banner.classList.remove('hidden');
+  }
+}
+
+function hideAccessDeniedBanner() {
+  const banner = document.getElementById('rbac-denied-banner');
+  if (banner) banner.classList.add('hidden');
+}
+
+async function fetchAndApplyRolePermissions(user) {
+  let perms = null;
+  let canonicalRole = user?.role || 'Infrastructure Inspector';
+  try {
+    const res = await apiFetch(`${API_BASE}/auth/me/permissions`);
+    if (res.ok) {
+      const pData = await res.json();
+      canonicalRole = pData.role || canonicalRole;
+      perms = pData.permissions;
+    }
+  } catch (e) {
+    console.warn('Permission fetch warning:', e);
+  }
+
+  currentRole = normalizeRole(canonicalRole);
+  currentPermissions = perms || {
+    allowed_modules: ['dashboard'],
+    can_create_assets: false,
+    can_delete_assets: false,
+    can_create_inspections: false,
+    can_review_inspections: false,
+    can_manage_maintenance: false,
+    can_manage_users: false,
+    can_manage_models: false,
+    can_view_audit_logs: false
+  };
+  permittedTabs = Array.isArray(currentPermissions.allowed_modules) && currentPermissions.allowed_modules.length > 0
+    ? currentPermissions.allowed_modules
+    : ['dashboard'];
+
+  // Apply role-specific sidebar branding
+  const theme = ROLE_VISUAL_THEMES[currentRole] || ROLE_VISUAL_THEMES.inspector;
+  const banner = document.getElementById('sidebar-role-banner');
+  if (banner) banner.className = `p-4 bg-gradient-to-br ${theme.gradient} text-white`;
+
+  const roleIcon = document.getElementById('sidebar-role-icon');
+  if (roleIcon) roleIcon.className = `fa-solid ${theme.icon}`;
+
+  const uName = document.getElementById('sidebar-user-name');
+  if (uName) uName.innerText = user?.full_name || user?.username || 'User';
+
+  const rLabel = document.getElementById('sidebar-role-label');
+  if (rLabel) rLabel.innerText = formatRoleName(canonicalRole);
+
+  const uDept = document.getElementById('sidebar-user-dept');
+  if (uDept) uDept.innerText = user?.department || 'Infrastructure Operations';
+
+  const modCount = document.getElementById('sidebar-module-count');
+  if (modCount) modCount.innerText = `${permittedTabs.length} modules`;
+
+  const scopeDesc = document.getElementById('sidebar-scope-desc');
+  if (scopeDesc) scopeDesc.innerText = theme.scopeDesc;
+
+  const rbacBadge = document.getElementById('sidebar-rbac-badge');
+  if (rbacBadge) {
+    rbacBadge.className = `px-1.5 py-0.5 rounded font-bold ${theme.badgeClass}`;
+    rbacBadge.innerText = formatRoleName(canonicalRole);
+  }
+
+  // Render ONLY permitted sidebar items (and mobile nav items)
+  const sidebarList = document.getElementById('sidebar-nav-list');
+  const mobileList = document.getElementById('mobile-nav-list');
+  if (sidebarList) sidebarList.innerHTML = '';
+  if (mobileList) mobileList.innerHTML = '';
+
+  const roleCustomLabels = {
+    inspector: { assets: 'Assigned Assets', visualizer: 'My AI Results' },
+    civil_eng: { visualizer: 'AI Analysis & Review', reports: 'Engineering Reports' },
+    maint_eng: { maintenance: 'Assigned Work Orders' },
+    manager: { maintenance: 'Maintenance Progress', reports: 'Department Reports' },
+    admin: {}
+  };
+
+  permittedTabs.forEach(tabId => {
+    const meta = MODULE_NAV_META[tabId];
+    if (!meta) return;
+    const displayLabel = (roleCustomLabels[currentRole] && roleCustomLabels[currentRole][tabId]) || meta.label;
+
+    if (sidebarList) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('data-tab', tabId);
+      btn.className = 'sidebar-nav-btn w-full text-left px-3 py-2.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition flex items-center space-x-2.5 font-medium';
+      btn.innerHTML = `<i class="fa-solid ${meta.icon} w-4 text-center"></i><span class="truncate">${displayLabel}</span>`;
+      btn.onclick = () => switchTab(tabId);
+      sidebarList.appendChild(btn);
+    }
+
+    if (mobileList) {
+      const mBtn = document.createElement('button');
+      mBtn.type = 'button';
+      mBtn.setAttribute('data-tab', tabId);
+      mBtn.className = 'tab-btn py-2 px-2.5 border-b-2 border-transparent text-slate-300 hover:text-white whitespace-nowrap flex items-center space-x-1.5';
+      mBtn.innerHTML = `<i class="fa-solid ${meta.icon}"></i><span>${displayLabel}</span>`;
+      mBtn.onclick = () => switchTab(tabId);
+      mobileList.appendChild(mBtn);
+    }
+  });
+
+  // Hide or show role-restricted action controls across views
+  const regAssetBtn = document.getElementById('btn-register-asset');
+  if (regAssetBtn) {
+    if (currentPermissions.can_create_assets) regAssetBtn.classList.remove('hidden');
+    else regAssetBtn.classList.add('hidden');
+  }
+
+  const visReviewBox = document.getElementById('vis-engineer-review-box');
+  if (visReviewBox) {
+    if (currentPermissions.can_review_inspections) visReviewBox.classList.remove('hidden');
+    else visReviewBox.classList.add('hidden');
+  }
+
+  const bulkExportBox = document.getElementById('bulk-export-buttons');
+  if (bulkExportBox) {
+    const canBulk = ['civil_eng', 'manager', 'admin'].includes(currentRole);
+    if (canBulk) bulkExportBox.classList.remove('hidden');
+    else bulkExportBox.classList.add('hidden');
+  }
 }
 
 function handleSessionExpired() {
@@ -141,7 +332,7 @@ function showAuthenticatedUI(user) {
   }
   if (mainNav) {
     mainNav.classList.remove('hidden');
-    mainNav.style.display = 'block';
+    mainNav.style.display = '';
   }
   if (guestHdr) {
     guestHdr.classList.add('hidden');
@@ -330,12 +521,17 @@ async function handleLogin(e) {
     localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
 
     showAuthenticatedUI(currentUser);
+    await fetchAndApplyRolePermissions(currentUser);
+    hideAccessDeniedBanner();
     switchTab('dashboard');
 
-    try { await loadDashboard(); } catch (err) { console.error('Dashboard load error:', err); }
-    try { await loadAssets(); } catch (err) { console.error('Assets load error:', err); }
     try { await loadNotifications(); } catch (err) { console.error('Notifications load error:', err); }
-    try { initMap(); } catch (err) { console.warn('Map initialization deferred:', err); }
+    if (permittedTabs.includes('assets') || permittedTabs.includes('inspect')) {
+      try { await loadAssets(); } catch (err) { console.error('Assets load error:', err); }
+    }
+    if (permittedTabs.includes('map-view')) {
+      try { initMap(); } catch (err) { console.warn('Map initialization deferred:', err); }
+    }
 
   } catch (err) {
     console.error('Login error:', err);
@@ -363,6 +559,14 @@ async function handleLogout() {
     localStorage.removeItem(USER_KEY);
     authToken = '';
     currentUser = null;
+    currentRole = '';
+    currentPermissions = null;
+    permittedTabs = ['dashboard'];
+    const sidebarList = document.getElementById('sidebar-nav-list');
+    if (sidebarList) sidebarList.innerHTML = '';
+    const mobileList = document.getElementById('mobile-nav-list');
+    if (mobileList) mobileList.innerHTML = '';
+    hideAccessDeniedBanner();
     showGuestUI();
     switchAuthTab('login');
     const pInput = document.getElementById('login-password');
@@ -481,18 +685,35 @@ document.addEventListener('DOMContentLoaded', async () => {
     currentRole = normalizeRole(user.role);
     localStorage.setItem(USER_KEY, JSON.stringify(user));
     showAuthenticatedUI(user);
-    switchTab('dashboard');
+    await fetchAndApplyRolePermissions(user);
 
-    try { await loadDashboard(); } catch (e) { console.error('Dashboard load:', e); }
-    try { await loadAssets(); } catch (e) { console.error('Assets load:', e); }
+    // Preserve active tab from URL hash on page refresh (if permitted for this role)
+    const hashTab = (window.location.hash || '').replace('#', '').trim();
+    const initialTab = hashTab || 'dashboard';
+    switchTab(initialTab);
+
     try { await loadNotifications(); } catch (e) { console.error('Notifications load:', e); }
-    try { initMap(); } catch (e) { console.warn('Map init deferred:', e); }
+    if (permittedTabs.includes('assets') || permittedTabs.includes('inspect')) {
+      try { await loadAssets(); } catch (e) { console.error('Assets load:', e); }
+    }
+    if (permittedTabs.includes('map-view')) {
+      try { initMap(); } catch (e) { console.warn('Map init deferred:', e); }
+    }
   } else {
     handleLogout();
   }
 });
 
-// Tab Navigation
+// Intercept direct URL hash manipulation (blocks unauthorized direct page access)
+window.addEventListener('hashchange', () => {
+  if (!authToken) return;
+  const hashTab = (window.location.hash || '').replace('#', '').trim();
+  if (hashTab && hashTab !== '') {
+    switchTab(hashTab);
+  }
+});
+
+// Tab Navigation with Strict Role Guard
 function switchTab(tabId) {
   if (!authToken) {
     showGuestUI();
@@ -500,9 +721,23 @@ function switchTab(tabId) {
   }
 
   const allTabs = [
-    'dashboard', 'assets', 'inspect', 'visualizer',
+    'dashboard', 'admin', 'assets', 'inspect', 'visualizer',
     'map-view', 'progression', 'maintenance', 'reports', 'models'
   ];
+
+  if (!allTabs.includes(tabId)) {
+    tabId = 'dashboard';
+  }
+
+  // Enforce frontend role permission guard
+  if (!permittedTabs.includes(tabId)) {
+    showAccessDeniedBanner(
+      `Direct access to "${(MODULE_NAV_META[tabId] && MODULE_NAV_META[tabId].label) || tabId}" is restricted for role: ${formatRoleName(currentUser?.role || currentRole)}.`
+    );
+    tabId = 'dashboard';
+  } else {
+    hideAccessDeniedBanner();
+  }
 
   allTabs.forEach(id => {
     const sec = document.getElementById(`tab-${id}`);
@@ -517,6 +752,16 @@ function switchTab(tabId) {
     }
   });
 
+  document.querySelectorAll('.sidebar-nav-btn').forEach(btn => {
+    if (btn.getAttribute('data-tab') === tabId) {
+      btn.classList.add('sidebar-item-active');
+      btn.classList.remove('text-slate-600');
+    } else {
+      btn.classList.remove('sidebar-item-active');
+      btn.classList.add('text-slate-600');
+    }
+  });
+
   document.querySelectorAll('.tab-btn').forEach(btn => {
     if (btn.getAttribute('data-tab') === tabId) {
       btn.classList.add('tab-active');
@@ -525,7 +770,16 @@ function switchTab(tabId) {
     }
   });
 
-  if (tabId === 'map-view') {
+  if (window.location.hash !== `#${tabId}`) {
+    window.history.replaceState(null, '', `#${tabId}`);
+  }
+
+  if (tabId === 'dashboard') {
+    loadDashboard();
+  } else if (tabId === 'admin') {
+    loadAdminPanel();
+  } else if (tabId === 'map-view') {
+    if (!leafletMap) { try { initMap(); } catch (e) {} }
     setTimeout(() => { if (leafletMap) leafletMap.invalidateSize(); }, 200);
     loadMapGeoJSON();
   } else if (tabId === 'assets' || tabId === 'inspect') {
@@ -542,106 +796,546 @@ function switchTab(tabId) {
 }
 
 // -------------------------------------------------------------
-// TAB 1: DASHBOARD
+// TAB 1: FIVE COMPLETELY DISTINCT ROLE-SPECIFIC DASHBOARDS
 // -------------------------------------------------------------
 async function loadDashboard() {
-  const normRole = normalizeRole(currentRole);
-  let endpoint = `${API_BASE}/dashboards/inspector`;
-  if (normRole === 'civil_eng') endpoint = `${API_BASE}/dashboards/engineer`;
-  else if (normRole === 'manager') endpoint = `${API_BASE}/dashboards/manager`;
-  else if (normRole === 'admin') endpoint = `${API_BASE}/dashboards/admin`;
-  else if (normRole === 'maint_eng') endpoint = `${API_BASE}/dashboards/inspector`;
+  const normRole = normalizeRole(currentUser?.role || currentRole);
+
+  // Show ONLY the logged-in user's dedicated dashboard container
+  const roleContainers = {
+    inspector: 'dash-view-inspector',
+    civil_eng: 'dash-view-engineer',
+    maint_eng: 'dash-view-maintenance',
+    manager:   'dash-view-manager',
+    admin:     'dash-view-admin'
+  };
+
+  Object.entries(roleContainers).forEach(([rKey, elId]) => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    if (rKey === normRole) el.classList.remove('hidden');
+    else el.classList.add('hidden');
+  });
+
+  const endpointMap = {
+    inspector: `${API_BASE}/dashboards/inspector`,
+    civil_eng: `${API_BASE}/dashboards/engineer`,
+    maint_eng: `${API_BASE}/dashboards/maintenance`,
+    manager:   `${API_BASE}/dashboards/manager`,
+    admin:     `${API_BASE}/dashboards/admin`
+  };
+
+  const endpoint = endpointMap[normRole] || `${API_BASE}/dashboards/inspector`;
 
   try {
     const res = await apiFetch(endpoint);
+    if (res.status === 403) {
+      showAccessDeniedBanner('Backend denied access to this dashboard endpoint (HTTP 403).');
+      return;
+    }
     if (!res.ok) return;
     const data = await res.json();
 
-    const grid = document.getElementById('dash-kpi-grid');
-    if (grid) {
-      grid.innerHTML = '';
-
-      if (normRole === 'inspector') {
-        renderKPICard(grid, 'Assigned Inspections', data.total_assigned_inspections ?? 0, 'fa-clipboard-list', 'blue');
-        renderKPICard(grid, 'Completed Field Scans', data.completed_inspections ?? 0, 'fa-circle-check', 'emerald');
-        renderKPICard(grid, 'Pending Inspections', data.pending_inspections ?? 0, 'fa-hourglass-half', 'amber');
-        renderKPICard(grid, 'Uploaded Images', data.total_uploaded_images ?? 0, 'fa-camera', 'indigo');
-        renderKPICard(grid, 'Detected Defects', data.detected_defects ?? 0, 'fa-triangle-exclamation', 'rose');
-      } else if (normRole === 'civil_eng') {
-        renderKPICard(grid, 'Analyzed Scans', data.total_images_analyzed ?? 0, 'fa-images', 'blue');
-        renderKPICard(grid, 'Defect Detection Rate', `${data.defect_rate_percent ?? 0}%`, 'fa-triangle-exclamation', 'rose');
-        renderKPICard(grid, 'Cracked Surfaces', data.cracked_surfaces_detected ?? 0, 'fa-burst', 'amber');
-        renderKPICard(grid, 'Awaiting Review', data.inspections_awaiting_review ?? 0, 'fa-stamp', 'purple');
-        if (data.crack_measurements) {
-          renderKPICard(grid, 'Avg Crack Length', `${data.crack_measurements.average_length_mm ?? 0} mm`, 'fa-ruler-horizontal', 'cyan');
-          renderKPICard(grid, 'Max Crack Width', `${data.crack_measurements.max_width_mm ?? 0} mm`, 'fa-arrows-left-right', 'orange');
-        }
-      } else if (normRole === 'manager') {
-        renderKPICard(grid, 'Total Portfolio Assets', data.total_infrastructure_assets ?? 0, 'fa-bridge', 'blue');
-        renderKPICard(grid, 'Portfolio Health Score', `${data.portfolio_average_health ?? 100}%`, 'fa-shield-halved', 'emerald');
-        renderKPICard(grid, 'Urgent Structural Findings', data.urgent_structural_findings ?? 0, 'fa-bell', 'rose');
-        renderKPICard(grid, 'Damaged Assets (<70%)', data.damaged_assets_count ?? 0, 'fa-building-circle-exclamation', 'amber');
-        renderKPICard(grid, 'Active Work Orders', data.active_maintenance_work_orders ?? 0, 'fa-wrench', 'indigo');
-        renderKPICard(grid, 'Maintenance Progress', `${data.maintenance_completion_rate ?? 0}%`, 'fa-circle-check', 'emerald');
-      } else if (normRole === 'admin') {
-        renderKPICard(grid, 'System Users', data.total_system_users ?? 0, 'fa-users', 'blue');
-        renderKPICard(grid, 'Active Users', data.active_system_users ?? 0, 'fa-user-check', 'emerald');
-        renderKPICard(grid, 'Deployed AI Models', data.deployed_ai_models ?? 0, 'fa-brain', 'purple');
-        renderKPICard(grid, 'Total Audit Logs', data.total_audit_events ?? 0, 'fa-file-lines', 'indigo');
-        if (data.model_performance) {
-          renderKPICard(grid, 'Avg Inference Latency', `${data.model_performance.average_inference_time_ms ?? 0} ms`, 'fa-bolt', 'amber');
-        }
-        renderKPICard(grid, 'Platform Telemetry', data.system_status ?? 'Healthy', 'fa-heart-pulse', 'emerald');
-      } else if (normRole === 'maint_eng') {
-        renderKPICard(grid, 'Active Work Orders', data.active_maintenance_work_orders ?? 0, 'fa-wrench', 'blue');
-        renderKPICard(grid, 'Completed Work Orders', data.completed_maintenance_work_orders ?? 0, 'fa-circle-check', 'emerald');
-        renderKPICard(grid, 'Maintenance Progress', `${data.maintenance_completion_rate ?? 0}%`, 'fa-chart-line', 'indigo');
-        renderKPICard(grid, 'Urgent Structural Findings', data.urgent_structural_findings ?? 0, 'fa-bell', 'rose');
-      }
-    }
-
-    // Always render real database severity distribution chart for all dashboards
-    if (data && data.severity_distribution) {
-      renderSeverityChart(data.severity_distribution);
-    } else {
-      try {
-        const analyticsRes = await apiFetch(`${API_BASE}/analytics/overview`);
-        if (analyticsRes.ok) {
-          const analyticsData = await analyticsRes.json();
-          renderSeverityChart(analyticsData.severity_distribution);
-        }
-      } catch (e) {
-        console.warn('Analytics fetch error:', e);
-      }
-    }
-
-    // Load recent inspections table
-    const inspRes = await apiFetch(`${API_BASE}/inspections`);
-    if (inspRes.ok) {
-      const insps = await inspRes.json();
-      const tbody = document.getElementById('dash-inspections-table');
-      if (tbody) {
-        tbody.innerHTML = '';
-        insps.slice(0, 6).forEach(i => {
-          const tr = document.createElement('tr');
-          tr.className = 'hover:bg-slate-50 transition';
-          tr.innerHTML = `
-            <td class="p-2.5 font-mono font-bold text-slate-800">${i.inspection_uid}</td>
-            <td class="p-2.5 font-medium text-slate-700">${i.asset ? i.asset.name : 'Infrastructure Asset'}</td>
-            <td class="p-2.5 text-slate-500">${i.inspection_date ? i.inspection_date.split('T')[0] : '2026-10-17'}</td>
-            <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${i.review_status === 'Approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${i.review_status}</span></td>
-            <td class="p-2.5 text-right">
-              <button onclick="viewInspectionAnalysis(${i.id})" class="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded font-semibold text-[10px]">
-                Analyze &rarr;
-              </button>
-            </td>
-          `;
-          tbody.appendChild(tr);
-        });
-      }
+    if (normRole === 'inspector') {
+      renderInspectorDashboard(data);
+    } else if (normRole === 'civil_eng') {
+      renderCivilEngineerDashboard(data);
+    } else if (normRole === 'maint_eng') {
+      renderMaintenanceEngineerDashboard(data);
+    } else if (normRole === 'manager') {
+      renderManagerDashboard(data);
+    } else if (normRole === 'admin') {
+      renderAdminDashboard(data);
     }
   } catch (err) {
     console.error('Dashboard load error:', err);
+  }
+}
+
+function getSeverityBadgeHtml(sev) {
+  const s = sev || 'Not Analyzed';
+  let cls = 'bg-slate-100 text-slate-600';
+  if (s === 'Critical') cls = 'bg-rose-100 text-rose-800';
+  else if (s === 'Severe') cls = 'bg-orange-100 text-orange-800';
+  else if (s === 'Moderate') cls = 'bg-amber-100 text-amber-800';
+  else if (s === 'Minor') cls = 'bg-emerald-100 text-emerald-800';
+  else if (s === 'No Visible Damage') cls = 'bg-blue-100 text-blue-800';
+  return `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${cls}">${s}</span>`;
+}
+
+// 1. INFRASTRUCTURE INSPECTOR DASHBOARD
+function renderInspectorDashboard(data) {
+  const nameEl = document.getElementById('insp-dash-name');
+  if (nameEl) nameEl.innerText = currentUser?.full_name || currentUser?.username || 'Inspector';
+
+  const grid = document.getElementById('insp-kpi-grid');
+  if (grid) {
+    grid.innerHTML = '';
+    renderKPICard(grid, 'Assigned Inspections', data.total_assigned_inspections ?? 0, 'fa-clipboard-list', 'blue');
+    renderKPICard(grid, 'Completed Scans', data.completed_inspections ?? 0, 'fa-circle-check', 'emerald');
+    renderKPICard(grid, 'Pending Scans', data.pending_inspections ?? 0, 'fa-hourglass-half', 'amber');
+    renderKPICard(grid, 'Uploaded Images', data.total_uploaded_images ?? 0, 'fa-camera', 'indigo');
+    renderKPICard(grid, 'Defects Detected', data.detected_defects ?? 0, 'fa-triangle-exclamation', 'rose');
+  }
+
+  // Assigned Assets List
+  const assetList = document.getElementById('insp-assigned-assets-list');
+  if (assetList) {
+    assetList.innerHTML = '';
+    const assets = data.assigned_assets || [];
+    if (assets.length === 0) {
+      assetList.innerHTML = '<div class="text-slate-400 text-center py-4">No assigned infrastructure assets yet.</div>';
+    } else {
+      assets.forEach(a => {
+        const div = document.createElement('div');
+        div.className = 'p-3 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between gap-2';
+        div.innerHTML = `
+          <div class="min-w-0">
+            <div class="font-bold text-slate-800 truncate">${a.name}</div>
+            <div class="text-[10px] text-slate-500">${a.asset_uid} &bull; ${a.asset_type} &bull; Health: <strong>${a.condition_score}%</strong></div>
+          </div>
+          <button onclick="startInspectionForAsset(${a.id})" class="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[10px] font-semibold shrink-0">
+            Scan
+          </button>
+        `;
+        assetList.appendChild(div);
+      });
+    }
+  }
+
+  // My Inspection History Table (ONLY this inspector's own inspections)
+  const insps = data.recent_inspections || [];
+  const countBadge = document.getElementById('insp-count-badge');
+  if (countBadge) countBadge.innerText = `${insps.length} Assigned`;
+
+  const tbody = document.getElementById('insp-history-table');
+  if (tbody) {
+    tbody.innerHTML = '';
+    if (insps.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-slate-400">No inspections assigned to your account yet. Click "New Inspection & Upload" to begin.</td></tr>';
+    } else {
+      insps.forEach(i => {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50 transition';
+        tr.innerHTML = `
+          <td class="p-2.5 font-mono font-bold text-slate-800">${i.uid}</td>
+          <td class="p-2.5 font-medium text-slate-700">${i.asset_name}</td>
+          <td class="p-2.5 text-slate-500">${i.date}</td>
+          <td class="p-2.5">${getSeverityBadgeHtml(i.severity)} <span class="text-[10px] text-slate-400 ml-1">(${i.defects_count} defects)</span></td>
+          <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${i.review_status === 'Approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${i.review_status}</span></td>
+          <td class="p-2.5 text-right">
+            <button onclick="viewInspectionAnalysis(${i.id})" class="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[10px] font-semibold">
+              View Results
+            </button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+  }
+}
+
+// 2. CIVIL ENGINEER DASHBOARD
+function renderCivilEngineerDashboard(data) {
+  const grid = document.getElementById('eng-kpi-grid');
+  if (grid) {
+    grid.innerHTML = '';
+    renderKPICard(grid, 'Awaiting Review', data.inspections_awaiting_review ?? 0, 'fa-stamp', 'amber');
+    renderKPICard(grid, 'Analyzed Scans', data.total_images_analyzed ?? 0, 'fa-images', 'indigo');
+    renderKPICard(grid, 'Defect Rate', `${data.defect_rate_percent ?? 0}%`, 'fa-triangle-exclamation', 'rose');
+    renderKPICard(grid, 'Avg Confidence', `${data.average_confidence_percent ?? 0}%`, 'fa-bullseye', 'blue');
+    renderKPICard(grid, 'Avg Crack Length', `${data.crack_measurements?.average_length_mm ?? 0} mm`, 'fa-ruler-horizontal', 'emerald');
+    renderKPICard(grid, 'Max Crack Width', `${data.crack_measurements?.max_width_mm ?? 0} mm`, 'fa-arrows-left-right', 'orange');
+  }
+
+  // Review Queue Table
+  const queue = data.awaiting_review_queue || [];
+  const badge = document.getElementById('eng-queue-badge');
+  if (badge) badge.innerText = `${data.inspections_awaiting_review ?? queue.length} Pending Review`;
+
+  const tbody = document.getElementById('eng-review-queue-table');
+  if (tbody) {
+    tbody.innerHTML = '';
+    if (queue.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-emerald-600 font-semibold">All inspections have been reviewed and signed off!</td></tr>';
+    } else {
+      queue.forEach(i => {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-indigo-50/30 transition';
+        const safeAsset = (i.asset_name || 'Asset').replace(/'/g, "\\'");
+        const safeUid = (i.uid || '').replace(/'/g, "\\'");
+        tr.innerHTML = `
+          <td class="p-2.5 font-mono font-bold text-slate-800">${i.uid}<div class="text-[10px] text-slate-400 font-sans">${i.date}</div></td>
+          <td class="p-2.5 font-medium text-slate-700">${i.asset_name}<div class="text-[10px] text-slate-400">Inspector: ${i.inspector_name}</div></td>
+          <td class="p-2.5 text-slate-700">L: <strong>${i.length_mm} mm</strong> &bull; Max W: <strong>${i.max_width_mm} mm</strong><div class="text-[10px] text-slate-500">${i.crack_type}</div></td>
+          <td class="p-2.5">${getSeverityBadgeHtml(i.severity)}<div class="text-[10px] text-slate-500 mt-0.5">Conf: ${i.confidence_percent !== null ? i.confidence_percent + '%' : 'N/A'}</div></td>
+          <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">${i.review_status}</span></td>
+          <td class="p-2.5 text-right space-x-1 whitespace-nowrap">
+            <button onclick="viewInspectionAnalysis(${i.id})" class="px-2.5 py-1 bg-slate-700 hover:bg-slate-800 text-white rounded text-[10px] font-semibold">
+              AI Analysis
+            </button>
+            <button onclick="openEngineerReviewModal(${i.id}, '${safeUid}', '${safeAsset}', '${i.review_status}')" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-semibold">
+              <i class="fa-solid fa-stamp mr-1"></i>Review
+            </button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+  }
+
+  // Engineer Severity Doughnut Chart
+  renderDoughnutInto('engineerSeverityChart', data.severity_distribution, (inst) => { engineerChartInstance = inst; }, engineerChartInstance);
+
+  // Morphology breakdown
+  const morphEl = document.getElementById('eng-morphology-list');
+  if (morphEl) {
+    morphEl.innerHTML = '';
+    const entries = Object.entries(data.damage_types_distribution || {});
+    if (entries.length === 0) {
+      morphEl.innerHTML = '<div class="text-slate-400">No classified crack morphologies yet.</div>';
+    } else {
+      entries.forEach(([k, v]) => {
+        morphEl.innerHTML += `
+          <div class="flex items-center justify-between p-2.5 bg-slate-50 rounded-lg border border-slate-200">
+            <span class="font-medium text-slate-700">${k}</span>
+            <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold text-[11px]">${v}</span>
+          </div>
+        `;
+      });
+    }
+  }
+
+  // Recent reports
+  const repEl = document.getElementById('eng-recent-reports');
+  if (repEl) {
+    repEl.innerHTML = '';
+    const reps = data.recent_reports || [];
+    if (reps.length === 0) {
+      repEl.innerHTML = '<div class="text-slate-400">No reports generated yet. Open Reports tab to export.</div>';
+    } else {
+      reps.forEach(r => {
+        repEl.innerHTML += `
+          <div class="flex items-center justify-between p-2.5 bg-slate-50 rounded-lg border border-slate-200">
+            <div class="min-w-0">
+              <div class="font-mono font-bold text-slate-800 text-[11px] truncate">${r.report_uid}</div>
+              <div class="text-[10px] text-slate-500">${r.report_type} &bull; ${r.generated_at}</div>
+            </div>
+            <button onclick="downloadReportWithAuth('/api/v1/reports/pdf/${r.inspection_id}', '${r.report_uid}.pdf')" class="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-[10px] font-semibold">PDF</button>
+          </div>
+        `;
+      });
+    }
+  }
+}
+
+// 3. MAINTENANCE ENGINEER DASHBOARD
+function renderMaintenanceEngineerDashboard(data) {
+  const grid = document.getElementById('maint-kpi-grid');
+  if (grid) {
+    grid.innerHTML = '';
+    renderKPICard(grid, 'Assigned Work Orders', data.assigned_work_orders ?? 0, 'fa-wrench', 'amber');
+    renderKPICard(grid, 'Urgent / High Repairs', data.urgent_repairs ?? 0, 'fa-triangle-exclamation', 'rose');
+    renderKPICard(grid, 'In Progress', data.in_progress_orders ?? 0, 'fa-gears', 'blue');
+    renderKPICard(grid, 'Due Within 7 Days', data.upcoming_deadlines_count ?? 0, 'fa-clock', 'orange');
+    renderKPICard(grid, 'Completed Repairs', data.completed_work_orders ?? 0, 'fa-circle-check', 'emerald');
+  }
+
+  const active = data.active_tasks || [];
+  const badge = document.getElementById('maint-active-badge');
+  if (badge) badge.innerText = `${data.assigned_work_orders ?? active.length} Active Orders`;
+
+  const tbody = document.getElementById('maint-active-table');
+  if (tbody) {
+    tbody.innerHTML = '';
+    if (active.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-emerald-600 font-semibold">No active maintenance orders pending!</td></tr>';
+    } else {
+      active.forEach(t => {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-amber-50/30 transition';
+        const safeTitle = (t.task_title || '').replace(/'/g, "\\'");
+        const safeNotes = (t.resolution_notes || '').replace(/'/g, "\\'").replace(/\n/g, ' ');
+        const safeMeta = `${t.priority} | Deadline: ${t.deadline}`.replace(/'/g, "\\'");
+        tr.innerHTML = `
+          <td class="p-2.5 font-semibold text-slate-800">${t.task_title}<div class="text-[10px] text-slate-500 font-normal truncate max-w-xs">${t.resolution_notes || t.description || ''}</div></td>
+          <td class="p-2.5 text-slate-700">${t.asset_name}<div class="text-[10px] text-slate-400">${t.location_name}</div></td>
+          <td class="p-2.5"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${t.priority.includes('Urgent') ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}">${t.priority}</span></td>
+          <td class="p-2.5 font-mono text-slate-600">${t.deadline}</td>
+          <td class="p-2.5"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${t.status === 'In Progress' ? 'bg-indigo-100 text-indigo-800' : 'bg-blue-100 text-blue-800'}">${t.status}</span></td>
+          <td class="p-2.5 text-right">
+            <button onclick="openMaintenanceUpdateModal(${t.id}, '${safeTitle}', '${safeMeta}', '${t.status}', '${safeNotes}')" class="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded text-[10px] font-semibold">
+              <i class="fa-solid fa-pen-to-square mr-1"></i>Update Repair
+            </button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+  }
+
+  // Maintenance Status Bar Chart
+  try {
+    const ctx = document.getElementById('maintStatusChart');
+    if (ctx && typeof Chart !== 'undefined') {
+      if (maintChartInstance) { try { maintChartInstance.destroy(); } catch (e) {} }
+      const dist = data.status_distribution || {};
+      maintChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: Object.keys(dist),
+          datasets: [{
+            label: 'Work Orders',
+            data: Object.values(dist),
+            backgroundColor: ['#94a3b8', '#3b82f6', '#f59e0b', '#10b981'],
+            borderRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+        }
+      });
+    }
+  } catch (e) {}
+
+  // Upcoming Deadlines
+  const dlList = document.getElementById('maint-deadlines-list');
+  if (dlList) {
+    dlList.innerHTML = '';
+    const dls = data.upcoming_deadlines || [];
+    if (dls.length === 0) {
+      dlList.innerHTML = '<div class="text-slate-400">No urgent deadlines within the next 7 days.</div>';
+    } else {
+      dls.slice(0, 5).forEach(t => {
+        dlList.innerHTML += `
+          <div class="p-2 rounded bg-rose-50 border border-rose-200 flex justify-between items-center">
+            <span class="font-semibold text-rose-900 truncate mr-2">${t.asset_name}</span>
+            <span class="font-mono text-[10px] text-rose-700 shrink-0">${t.deadline}</span>
+          </div>
+        `;
+      });
+    }
+  }
+
+  // Completed History Table
+  const histBody = document.getElementById('maint-history-table');
+  if (histBody) {
+    histBody.innerHTML = '';
+    const completed = data.completed_history || [];
+    if (completed.length === 0) {
+      histBody.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-slate-400">No completed maintenance repairs recorded yet. Update a task to "Completed" to log repair history.</td></tr>';
+    } else {
+      completed.forEach(t => {
+        histBody.innerHTML += `
+          <tr class="hover:bg-slate-50">
+            <td class="p-2.5 font-semibold text-slate-800">${t.task_title}</td>
+            <td class="p-2.5 text-slate-600">${t.asset_name}</td>
+            <td class="p-2.5 font-mono text-emerald-700">${t.resolved_at || t.created_at}</td>
+            <td class="p-2.5 text-slate-600">${t.resolution_notes || 'Completed'}</td>
+          </tr>
+        `;
+      });
+    }
+  }
+}
+
+// 4. INFRASTRUCTURE MANAGER DASHBOARD
+function renderManagerDashboard(data) {
+  const grid = document.getElementById('mgr-kpi-grid');
+  if (grid) {
+    grid.innerHTML = '';
+    renderKPICard(grid, 'Total Assets', data.total_infrastructure_assets ?? 0, 'fa-bridge', 'emerald');
+    renderKPICard(grid, 'Portfolio Health', `${data.portfolio_average_health ?? 100}%`, 'fa-shield-halved', 'blue');
+    renderKPICard(grid, 'Damaged (<70%)', data.damaged_assets_count ?? 0, 'fa-building-circle-exclamation', 'amber');
+    renderKPICard(grid, 'Total Inspections', data.total_inspections_logged ?? 0, 'fa-clipboard-check', 'indigo');
+    renderKPICard(grid, 'Urgent Findings', data.urgent_structural_findings ?? 0, 'fa-bell', 'rose');
+    renderKPICard(grid, 'Maint. Progress', `${data.maintenance_completion_rate ?? 0}%`, 'fa-wrench', 'emerald');
+  }
+
+  renderDoughnutInto('managerSeverityChart', data.severity_distribution, (inst) => { managerSeverityChartInstance = inst; }, managerSeverityChartInstance);
+
+  // Monthly trends bar chart
+  try {
+    const ctx = document.getElementById('managerTrendsChart');
+    if (ctx && typeof Chart !== 'undefined') {
+      if (managerTrendsChartInstance) { try { managerTrendsChartInstance.destroy(); } catch (e) {} }
+      const trends = data.damage_trends || [];
+      managerTrendsChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: trends.map(t => t.period),
+          datasets: [{
+            label: 'Inspections Logged',
+            data: trends.map(t => t.inspections),
+            backgroundColor: '#059669',
+            borderRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+        }
+      });
+    }
+  } catch (e) {}
+
+  // Maintenance progress bars
+  const mp = document.getElementById('mgr-maint-progress');
+  if (mp) {
+    mp.innerHTML = '';
+    const mb = data.maintenance_breakdown || {};
+    const total = Math.max(1, Object.values(mb).reduce((a, b) => a + b, 0));
+    const colors = { Pending: 'bg-slate-400', Assigned: 'bg-blue-500', 'In Progress': 'bg-amber-500', Completed: 'bg-emerald-500' };
+    Object.entries(mb).forEach(([status, cnt]) => {
+      const pct = Math.round((cnt / total) * 100);
+      mp.innerHTML += `
+        <div>
+          <div class="flex justify-between text-[11px] mb-1"><span class="font-semibold text-slate-700">${status}</span><span class="font-mono text-slate-500">${cnt} (${pct}%)</span></div>
+          <div class="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+            <div class="${colors[status] || 'bg-blue-500'} h-2 rounded-full" style="width:${pct}%"></div>
+          </div>
+        </div>
+      `;
+    });
+  }
+
+  // Hotspots list
+  const hs = document.getElementById('mgr-hotspots-list');
+  if (hs) {
+    hs.innerHTML = '';
+    const spots = data.geographic_hotspots || [];
+    if (spots.length === 0) {
+      hs.innerHTML = '<div class="text-slate-400">No geographic hotspots identified.</div>';
+    } else {
+      spots.slice(0, 4).forEach(h => {
+        hs.innerHTML += `
+          <div class="p-2 rounded-lg bg-slate-50 border border-slate-200 flex justify-between items-center">
+            <div class="min-w-0">
+              <div class="font-bold text-slate-800 truncate">${h.asset_name}</div>
+              <div class="text-[10px] text-slate-400">${h.asset_type}</div>
+            </div>
+            <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-mono text-[10px] font-bold">Risk ${(h.intensity * 100).toFixed(0)}%</span>
+          </div>
+        `;
+      });
+    }
+  }
+
+  // Pending inspections table
+  const pt = document.getElementById('mgr-pending-table');
+  if (pt) {
+    pt.innerHTML = '';
+    const list = data.pending_inspections || [];
+    if (list.length === 0) {
+      pt.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-emerald-600">No pending departmental inspections.</td></tr>';
+    } else {
+      list.forEach(i => {
+        pt.innerHTML += `
+          <tr class="hover:bg-slate-50">
+            <td class="p-2.5 font-mono font-bold text-slate-800">${i.uid}</td>
+            <td class="p-2.5 font-medium text-slate-700">${i.asset_name}</td>
+            <td class="p-2.5 text-slate-500">${i.inspector_name}</td>
+            <td class="p-2.5">${getSeverityBadgeHtml(i.severity)}</td>
+            <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">${i.review_status}</span></td>
+          </tr>
+        `;
+      });
+    }
+  }
+}
+
+// 5. ADMINISTRATOR DASHBOARD
+function renderAdminDashboard(data) {
+  const grid = document.getElementById('admin-kpi-grid');
+  if (grid) {
+    grid.innerHTML = '';
+    renderKPICard(grid, 'Total Users', data.total_system_users ?? 0, 'fa-users', 'purple');
+    renderKPICard(grid, 'Active Accounts', data.active_system_users ?? 0, 'fa-user-check', 'emerald');
+    renderKPICard(grid, 'Total Assets', data.total_infrastructure_assets ?? 0, 'fa-building-columns', 'blue');
+    renderKPICard(grid, 'Active AI Models', data.deployed_ai_models ?? 0, 'fa-brain', 'indigo');
+    renderKPICard(grid, 'Audit Events', data.total_audit_events ?? 0, 'fa-file-shield', 'amber');
+    renderKPICard(grid, 'System Health', data.system_status ?? 'Healthy', 'fa-heart-pulse', 'emerald');
+  }
+
+  const rb = document.getElementById('admin-roles-breakdown');
+  if (rb) {
+    rb.innerHTML = '';
+    Object.entries(data.users_by_role || {}).forEach(([role, cnt]) => {
+      rb.innerHTML += `
+        <div class="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+          <span class="font-semibold text-slate-700">${role}</span>
+          <span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-bold text-[11px]">${cnt}</span>
+        </div>
+      `;
+    });
+  }
+
+  const hp = document.getElementById('admin-health-panel');
+  if (hp) {
+    const h = data.system_health || {};
+    hp.innerHTML = `
+      <div class="flex justify-between p-2 bg-slate-50 rounded border border-slate-200"><span>Database</span><strong class="text-emerald-600">${h.database?.status || 'Connected'} (${h.database?.latency_ms ?? 0} ms)</strong></div>
+      <div class="flex justify-between p-2 bg-slate-50 rounded border border-slate-200"><span>Uploads Storage</span><strong class="text-emerald-600">${h.storage?.upload_directory_writable ? 'Writable' : 'Check'}</strong></div>
+      <div class="flex justify-between p-2 bg-slate-50 rounded border border-slate-200"><span>Inference Engine</span><strong class="text-blue-600 uppercase">${h.ai_inference?.device || 'CPU'} (${data.model_performance?.average_inference_time_ms ?? 0} ms avg)</strong></div>
+    `;
+  }
+
+  const at = document.getElementById('admin-audit-preview-table');
+  if (at) {
+    at.innerHTML = '';
+    const logs = data.recent_activity_logs || [];
+    if (logs.length === 0) {
+      at.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-slate-400">No audit events recorded yet.</td></tr>';
+    } else {
+      logs.forEach(l => {
+        at.innerHTML += `
+          <tr class="hover:bg-slate-50">
+            <td class="p-2.5 font-mono text-[11px] text-slate-500">${l.timestamp}</td>
+            <td class="p-2.5 font-bold text-slate-800">${l.username}</td>
+            <td class="p-2.5"><span class="px-2 py-0.5 rounded bg-purple-50 text-purple-800 font-mono text-[10px] font-bold">${l.action}</span></td>
+            <td class="p-2.5 text-slate-600">${l.entity}${l.entity_id ? ' #' + l.entity_id : ''}</td>
+          </tr>
+        `;
+      });
+    }
+  }
+}
+
+function renderDoughnutInto(canvasId, distribution, saveFn, existingInstance) {
+  try {
+    const ctx = document.getElementById(canvasId);
+    if (!ctx || typeof Chart === 'undefined') return;
+    if (existingInstance) {
+      try { existingInstance.destroy(); } catch (e) {}
+    }
+    const labels = Object.keys(distribution || {});
+    const counts = Object.values(distribution || {});
+    const inst = new Chart(ctx, {
+      type: 'doughnut',
+      data: {
+        labels: labels,
+        datasets: [{
+          data: counts,
+          backgroundColor: ['#2563eb', '#16a34a', '#eab308', '#ea580c', '#dc2626'],
+          borderWidth: 2
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } }
+        }
+      }
+    });
+    saveFn(inst);
+  } catch (err) {
+    console.warn('Chart render warning:', err);
   }
 }
 
@@ -760,9 +1454,11 @@ function renderAssetCards(assets) {
           <span class="text-[10px] text-slate-400 uppercase font-bold block">Condition</span>
           <span class="text-sm font-bold ${a.condition_score >= 80 ? 'text-emerald-600' : (a.condition_score >= 65 ? 'text-amber-600' : 'text-rose-600')}">${a.condition_score}%</span>
         </div>
-        <button onclick="startInspectionForAsset(${a.id})" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow">
-          <i class="fa-solid fa-camera mr-1"></i>Inspect
-        </button>
+        ${currentPermissions?.can_create_inspections ? `
+          <button onclick="startInspectionForAsset(${a.id})" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow">
+            <i class="fa-solid fa-camera mr-1"></i>Inspect
+          </button>
+        ` : `<span class="text-[11px] font-semibold text-slate-400">Read-Only View</span>`}
       </div>
     `;
     container.appendChild(card);
@@ -2111,28 +2807,45 @@ async function runProgressionComparison() {
 // -------------------------------------------------------------
 async function loadMaintenanceTasks() {
   try {
-    const res = await apiFetch(`${API_BASE}/maintenance`);
+    const statusFilter = document.getElementById('maint-status-filter')?.value || '';
+    const url = statusFilter ? `${API_BASE}/maintenance?status=${encodeURIComponent(statusFilter)}` : `${API_BASE}/maintenance`;
+    const res = await apiFetch(url);
     if (!res.ok) return;
     const tasks = await res.json();
 
     const tbody = document.getElementById('maintenance-table-body');
+    if (!tbody) return;
     tbody.innerHTML = '';
+
+    if (tasks.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="p-6 text-center text-slate-400">No maintenance work orders found for this filter.</td></tr>';
+      return;
+    }
+
+    const canEdit = Boolean(currentPermissions?.can_manage_maintenance);
 
     tasks.forEach(t => {
       const tr = document.createElement('tr');
       tr.className = 'hover:bg-slate-50 transition';
+      const safeTitle = (t.task_title || '').replace(/'/g, "\\'");
+      const safeNotes = (t.resolution_notes || '').replace(/'/g, "\\'").replace(/\n/g, ' ');
+      const dl = t.deadline ? t.deadline.split('T')[0] : 'Open';
+      const safeMeta = `${t.priority} | Deadline: ${dl}`.replace(/'/g, "\\'");
       tr.innerHTML = `
-        <td class="p-3 font-semibold text-slate-800">${t.task_title}</td>
-        <td class="p-3 text-slate-600">${t.asset_id}</td>
+        <td class="p-3 font-semibold text-slate-800">
+          ${t.task_title}
+          ${t.resolution_notes ? `<div class="text-[10px] text-emerald-700 font-normal mt-0.5"><i class="fa-solid fa-note-sticky mr-1"></i>${t.resolution_notes}</div>` : ''}
+        </td>
+        <td class="p-3 text-slate-600">Asset #${t.asset_id}</td>
         <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${t.priority.includes('Urgent') ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}">${t.priority}</span></td>
-        <td class="p-3 text-slate-500">${t.deadline ? t.deadline.split('T')[0] : 'Open'}</td>
-        <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${t.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">${t.status}</span></td>
+        <td class="p-3 text-slate-500 font-mono">${dl}</td>
+        <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${t.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : (t.status === 'In Progress' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800')}">${t.status}</span></td>
         <td class="p-3 text-right">
-          ${t.status !== 'Completed' ? `
-            <button onclick="resolveMaintenanceTask(${t.id})" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-semibold">
-              <i class="fa-solid fa-check mr-1"></i>Resolve
+          ${canEdit ? `
+            <button onclick="openMaintenanceUpdateModal(${t.id}, '${safeTitle}', '${safeMeta}', '${t.status}', '${safeNotes}')" class="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded text-[10px] font-semibold">
+              <i class="fa-solid fa-pen-to-square mr-1"></i>Update
             </button>
-          ` : `<span class="text-emerald-600 font-bold text-[10px]">Resolved</span>`}
+          ` : `<span class="text-slate-400 text-[10px] font-semibold">View Only</span>`}
         </td>
       `;
       tbody.appendChild(tr);
@@ -2142,18 +2855,148 @@ async function loadMaintenanceTasks() {
   }
 }
 
-async function resolveMaintenanceTask(taskId) {
+function openMaintenanceUpdateModal(taskId, title, meta, status, notes) {
+  document.getElementById('mu-task-id').value = taskId;
+  document.getElementById('mu-task-title').innerText = title;
+  document.getElementById('mu-task-meta').innerText = meta;
+  document.getElementById('mu-status').value = status || 'In Progress';
+  document.getElementById('mu-notes').value = notes || '';
+  document.getElementById('maintenance-update-modal').classList.remove('hidden');
+}
+
+function closeMaintenanceUpdateModal() {
+  document.getElementById('maintenance-update-modal').classList.add('hidden');
+}
+
+async function handleMaintenanceUpdateSubmit(e) {
+  e.preventDefault();
+  const taskId = document.getElementById('mu-task-id').value;
+  const status = document.getElementById('mu-status').value;
+  const notes = document.getElementById('mu-notes').value.trim();
+
   try {
     const res = await apiFetch(`${API_BASE}/maintenance/${taskId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'Completed', resolution_notes: 'Structural repair completed per specification.' })
+      body: JSON.stringify({ status, resolution_notes: notes })
     });
     if (res.ok) {
+      closeMaintenanceUpdateModal();
       await loadMaintenanceTasks();
+      await loadDashboard();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert(`Failed to update maintenance task: ${err.detail || res.statusText}`);
     }
   } catch (err) {
-    console.error('Resolve task error:', err);
+    console.error('Update maintenance error:', err);
+  }
+}
+
+async function checkUpcomingMaintenanceDeadlines() {
+  try {
+    const res = await apiFetch(`${API_BASE}/maintenance/check-deadlines`);
+    if (res.ok) {
+      const data = await res.json();
+      alert(`Deadline scan completed: ${data.alerts_dispatched} new deadline alert(s) dispatched.`);
+      await loadNotifications();
+    }
+  } catch (e) {
+    console.error('Deadline scan error:', e);
+  }
+}
+
+// -------------------------------------------------------------
+// CIVIL ENGINEER REVIEW WORKFLOW
+// -------------------------------------------------------------
+function openEngineerReviewModal(inspId, uid, assetName, currentStatus) {
+  document.getElementById('rev-inspection-id').value = inspId;
+  document.getElementById('rev-modal-uid').innerText = uid;
+  document.getElementById('rev-modal-asset').innerText = assetName;
+  document.getElementById('rev-modal-status').value = currentStatus === 'Approved' ? 'Approved' : 'Approved';
+  document.getElementById('rev-modal-notes').value = '';
+  document.getElementById('engineer-review-modal').classList.remove('hidden');
+}
+
+function closeEngineerReviewModal() {
+  document.getElementById('engineer-review-modal').classList.add('hidden');
+}
+
+async function handleEngineerReviewSubmit(e) {
+  e.preventDefault();
+  const inspId = document.getElementById('rev-inspection-id').value;
+  const review_status = document.getElementById('rev-modal-status').value;
+  const review_notes = document.getElementById('rev-modal-notes').value.trim();
+
+  try {
+    const res = await apiFetch(`${API_BASE}/inspections/${inspId}/review`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ review_status, review_notes })
+    });
+    if (res.ok) {
+      closeEngineerReviewModal();
+      await loadDashboard();
+      await loadNotifications();
+      alert(`Inspection review saved as "${review_status}".`);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert(`Review failed: ${err.detail || res.statusText}`);
+    }
+  } catch (err) {
+    console.error('Review submit error:', err);
+  }
+}
+
+async function submitVisualizerReview() {
+  if (!currentInspectionId) {
+    alert('Please open an inspection scan first.');
+    return;
+  }
+  const review_status = document.getElementById('vis-review-status')?.value || 'Approved';
+  const review_notes = document.getElementById('vis-review-notes')?.value.trim() || 'Verified via AI Visualizer.';
+
+  try {
+    const res = await apiFetch(`${API_BASE}/inspections/${currentInspectionId}/review`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ review_status, review_notes })
+    });
+    if (res.ok) {
+      document.getElementById('vis-review-notes').value = '';
+      alert(`Engineering review recorded: ${review_status}`);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert(`Access denied or review error: ${err.detail || res.statusText}`);
+    }
+  } catch (err) {
+    console.error('Visualizer review error:', err);
+  }
+}
+
+// -------------------------------------------------------------
+// AUTHENTICATED FILE DOWNLOAD HELPER (Sends JWT Bearer Header)
+// -------------------------------------------------------------
+async function downloadReportWithAuth(url, filename) {
+  try {
+    const res = await apiFetch(url);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      alert(`Report download failed (${res.status}): ${err.detail || 'Access denied'}`);
+      return;
+    }
+    const blob = await res.blob();
+    const blobUrl = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1500);
+  } catch (err) {
+    console.error('Download report error:', err);
+    alert('Failed to download report.');
   }
 }
 
@@ -2200,18 +3043,18 @@ function renderFilteredReports(insps) {
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
-        <a href="${API_BASE}/reports/pdf/${i.id}" target="_blank" class="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-semibold shadow flex items-center space-x-1" title="Download Formatted PDF Report">
+        <button type="button" onclick="downloadReportWithAuth('${API_BASE}/reports/pdf/${i.id}', 'Inspection_Report_${i.inspection_uid}.pdf')" class="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-semibold shadow flex items-center space-x-1">
           <i class="fa-solid fa-file-pdf"></i><span>PDF</span>
-        </a>
-        <a href="${API_BASE}/reports/excel/${i.id}" target="_blank" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold shadow flex items-center space-x-1" title="Download Multi-Sheet Excel Workbook">
+        </button>
+        <button type="button" onclick="downloadReportWithAuth('${API_BASE}/reports/excel/${i.id}', 'Inspection_Report_${i.inspection_uid}.xlsx')" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold shadow flex items-center space-x-1">
           <i class="fa-solid fa-file-excel"></i><span>Excel</span>
-        </a>
-        <a href="${API_BASE}/reports/csv/${i.id}" target="_blank" class="px-2.5 py-1.5 bg-slate-700 hover:bg-slate-800 text-white rounded text-xs font-semibold shadow flex items-center space-x-1" title="Download Tabular CSV Summary">
+        </button>
+        <button type="button" onclick="downloadReportWithAuth('${API_BASE}/reports/csv/${i.id}', 'Inspection_Report_${i.inspection_uid}.csv')" class="px-2.5 py-1.5 bg-slate-700 hover:bg-slate-800 text-white rounded text-xs font-semibold shadow flex items-center space-x-1">
           <i class="fa-solid fa-file-csv"></i><span>CSV</span>
-        </a>
-        <a href="${API_BASE}/reports/json/${i.id}" target="_blank" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-semibold shadow flex items-center space-x-1" title="View Machine-Readable JSON API">
+        </button>
+        <button type="button" onclick="downloadReportWithAuth('${API_BASE}/reports/json/${i.id}', 'Inspection_Report_${i.inspection_uid}.json')" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-semibold shadow flex items-center space-x-1">
           <i class="fa-solid fa-code"></i><span>JSON</span>
-        </a>
+        </button>
       </div>
     `;
     container.appendChild(item);
@@ -2234,29 +3077,39 @@ function filterReportsList() {
 }
 
 // -------------------------------------------------------------
-// TAB 9: MODEL ZOO (Module 21)
+// TAB 9: MODEL ZOO (Administrator-Only Model Management)
 // -------------------------------------------------------------
 async function loadModelZoo() {
   try {
     const res = await apiFetch(`${API_BASE}/models`);
+    if (res.status === 403) {
+      showAccessDeniedBanner('Model management is restricted to System Administrators (HTTP 403).');
+      return;
+    }
     if (!res.ok) return;
     const models = await res.json();
 
     const list = document.getElementById('models-list');
+    if (!list) return;
     list.innerHTML = '';
 
     models.forEach(m => {
       const div = document.createElement('div');
-      div.className = 'p-3 bg-slate-50 rounded-lg border border-slate-200 flex justify-between items-center';
+      div.className = 'p-3 bg-slate-50 rounded-lg border border-slate-200 flex justify-between items-center gap-2';
       div.innerHTML = `
         <div>
           <div class="font-bold text-slate-800">${m.model_name} <span class="font-mono text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded ml-1">${m.version_string}</span></div>
           <div class="text-[10px] text-slate-500">${m.architecture} &bull; Framework: ${m.framework}</div>
         </div>
-        <div class="text-right">
+        <div class="flex items-center space-x-2 shrink-0">
           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${m.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">
-            ${m.is_active ? 'ACTIVE PRODUCTION' : 'STANDBY'}
+            ${m.is_active ? 'ACTIVE' : 'STANDBY'}
           </span>
+          ${currentPermissions?.can_manage_models ? `
+            <button onclick="toggleModelStatusAdmin(${m.id})" class="px-2 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded text-[10px] font-semibold">
+              ${m.is_active ? 'Disable' : 'Activate'}
+            </button>
+          ` : ''}
         </div>
       `;
       list.appendChild(div);
@@ -2264,6 +3117,305 @@ async function loadModelZoo() {
   } catch (err) {
     console.error('Model zoo load error:', err);
   }
+}
+
+async function toggleModelStatusAdmin(modelId) {
+  try {
+    const res = await apiFetch(`${API_BASE}/models/${modelId}/toggle`, { method: 'PUT' });
+    if (res.ok) {
+      await loadModelZoo();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert(err.detail || 'Could not update model status');
+    }
+  } catch (e) {
+    console.error('Toggle model error:', e);
+  }
+}
+
+// -------------------------------------------------------------
+// TAB: ADMINISTRATOR PANEL (Users, Role Permissions, Audit Logs, Settings)
+// -------------------------------------------------------------
+async function loadAdminPanel() {
+  switchAdminSubtab('users');
+}
+
+function switchAdminSubtab(sub) {
+  ['users', 'permissions', 'audit', 'settings'].forEach(k => {
+    const panel = document.getElementById(`admin-sub-${k}`);
+    const btn = document.getElementById(`admin-sub-btn-${k}`);
+    if (panel) {
+      if (k === sub) panel.classList.remove('hidden');
+      else panel.classList.add('hidden');
+    }
+    if (btn) {
+      if (k === sub) btn.className = 'px-3.5 py-2 rounded-lg bg-purple-600 text-white shadow-sm';
+      else btn.className = 'px-3.5 py-2 rounded-lg bg-white text-slate-700 border border-slate-200 hover:bg-slate-50';
+    }
+  });
+  if (sub === 'users') loadAdminUsers();
+  else if (sub === 'permissions') loadAdminPermissions();
+  else if (sub === 'audit') loadAdminAuditLogs();
+  else if (sub === 'settings') loadAdminSettings();
+}
+
+async function loadAdminUsers() {
+  try {
+    const res = await apiFetch(`${API_BASE}/admin/users`);
+    if (!res.ok) return;
+    adminUsersCache = await res.json();
+    renderAdminUsersTable(adminUsersCache);
+  } catch (e) {
+    console.error('Admin users load error:', e);
+  }
+}
+
+function filterAdminUsers() {
+  const q = (document.getElementById('admin-user-search')?.value || '').toLowerCase().trim();
+  if (!q) return renderAdminUsersTable(adminUsersCache);
+  const filtered = adminUsersCache.filter(u =>
+    (u.username || '').toLowerCase().includes(q) ||
+    (u.full_name || '').toLowerCase().includes(q) ||
+    (u.role || '').toLowerCase().includes(q) ||
+    (u.email || '').toLowerCase().includes(q)
+  );
+  renderAdminUsersTable(filtered);
+}
+
+function renderAdminUsersTable(users) {
+  const tbody = document.getElementById('admin-users-table');
+  if (!tbody) return;
+  tbody.innerHTML = '';
+
+  const roles = ['Infrastructure Inspector', 'Civil Engineer', 'Maintenance Engineer', 'Infrastructure Manager', 'Administrator'];
+
+  users.forEach(u => {
+    const isSelf = currentUser && u.id === currentUser.id;
+    const roleOpts = roles.map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r}</option>`).join('');
+    const tr = document.createElement('tr');
+    tr.className = 'hover:bg-slate-50';
+    tr.innerHTML = `
+      <td class="p-3 font-mono text-slate-500">#${u.id}</td>
+      <td class="p-3">
+        <div class="font-bold text-slate-800">${u.full_name}</div>
+        <div class="text-[10px] text-slate-500 font-mono">@${u.username} &bull; ${u.email}</div>
+      </td>
+      <td class="p-3 text-slate-600">${u.department || 'N/A'}</td>
+      <td class="p-3">
+        <select onchange="updateUserRoleAdmin(${u.id}, this.value)" ${isSelf ? 'disabled' : ''} class="p-1.5 border border-slate-300 rounded bg-white text-[11px] font-semibold">
+          ${roleOpts}
+        </select>
+      </td>
+      <td class="p-3">
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${u.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">
+          ${u.is_active ? 'Active' : 'Deactivated'}
+        </span>
+      </td>
+      <td class="p-3 text-right">
+        ${isSelf ? '<span class="text-[10px] text-slate-400 italic">Current Admin</span>' : `
+          <button onclick="toggleUserActiveAdmin(${u.id}, ${!u.is_active})" class="px-2.5 py-1 rounded text-[10px] font-semibold text-white ${u.is_active ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'}">
+            ${u.is_active ? 'Deactivate' : 'Activate'}
+          </button>
+        `}
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+async function updateUserRoleAdmin(userId, newRole) {
+  try {
+    const res = await apiFetch(`${API_BASE}/admin/users/${userId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: newRole })
+    });
+    if (res.ok) {
+      await loadAdminUsers();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert(err.detail || 'Role update failed');
+      await loadAdminUsers();
+    }
+  } catch (e) { console.error(e); }
+}
+
+async function toggleUserActiveAdmin(userId, activate) {
+  try {
+    const res = await apiFetch(`${API_BASE}/admin/users/${userId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: activate })
+    });
+    if (res.ok) {
+      await loadAdminUsers();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert(err.detail || 'Status update failed');
+    }
+  } catch (e) { console.error(e); }
+}
+
+function openAdminCreateUserModal() {
+  document.getElementById('admin-create-user-modal').classList.remove('hidden');
+}
+
+function closeAdminCreateUserModal() {
+  document.getElementById('admin-create-user-modal').classList.add('hidden');
+}
+
+async function handleAdminCreateUser(e) {
+  e.preventDefault();
+  const payload = {
+    full_name: document.getElementById('acu-fullname').value.trim(),
+    username: document.getElementById('acu-username').value.trim(),
+    email: document.getElementById('acu-email').value.trim(),
+    role: document.getElementById('acu-role').value,
+    department: document.getElementById('acu-dept').value.trim(),
+    password: document.getElementById('acu-password').value
+  };
+  try {
+    const res = await apiFetch(`${API_BASE}/admin/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      closeAdminCreateUserModal();
+      e.target.reset();
+      await loadAdminUsers();
+      alert(`Account "${payload.username}" created as ${payload.role}.`);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert(err.detail || 'Account creation failed');
+    }
+  } catch (err) { console.error(err); }
+}
+
+async function loadAdminPermissions() {
+  try {
+    const res = await apiFetch(`${API_BASE}/admin/permissions`);
+    if (!res.ok) return;
+    adminPermissionsCache = await res.json();
+    const tbody = document.getElementById('admin-permissions-table');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    const boolFields = [
+      'can_create_assets', 'can_delete_assets', 'can_create_inspections',
+      'can_review_inspections', 'can_manage_maintenance', 'can_manage_users',
+      'can_manage_models', 'can_view_audit_logs'
+    ];
+
+    adminPermissionsCache.forEach(p => {
+      const tr = document.createElement('tr');
+      tr.className = 'hover:bg-slate-50';
+      const safeRole = encodeURIComponent(p.role_name);
+      const isAdminRow = p.role_name === 'Administrator';
+      const checks = boolFields.map(f => `
+        <td class="p-2.5 text-center">
+          <input type="checkbox" id="perm-${p.id}-${f}" ${p[f] ? 'checked' : ''} ${isAdminRow ? 'disabled' : ''} class="rounded text-purple-600">
+        </td>
+      `).join('');
+
+      tr.innerHTML = `
+        <td class="p-2.5 font-bold text-slate-800">${p.role_name}</td>
+        ${checks}
+        <td class="p-2.5 text-right">
+          ${isAdminRow ? '<span class="text-[10px] text-slate-400">Locked</span>' : `
+            <button onclick="saveRolePermissionsAdmin(${p.id}, '${safeRole}')" class="px-2.5 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded text-[10px] font-semibold">Save</button>
+          `}
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+  } catch (e) { console.error('Permissions load error:', e); }
+}
+
+async function saveRolePermissionsAdmin(permId, encodedRoleName) {
+  const boolFields = [
+    'can_create_assets', 'can_delete_assets', 'can_create_inspections',
+    'can_review_inspections', 'can_manage_maintenance', 'can_manage_users',
+    'can_manage_models', 'can_view_audit_logs'
+  ];
+  const payload = {};
+  boolFields.forEach(f => {
+    const cb = document.getElementById(`perm-${permId}-${f}`);
+    if (cb) payload[f] = cb.checked;
+  });
+
+  try {
+    const res = await apiFetch(`${API_BASE}/admin/permissions/${encodedRoleName}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      alert(`Permissions updated for ${decodeURIComponent(encodedRoleName)}.`);
+      await loadAdminPermissions();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert(err.detail || 'Failed to update permissions');
+    }
+  } catch (e) { console.error(e); }
+}
+
+async function loadAdminAuditLogs() {
+  try {
+    const res = await apiFetch(`${API_BASE}/telemetry/audit?limit=100`);
+    if (!res.ok) return;
+    const logs = await res.json();
+    const tbody = document.getElementById('admin-audit-full-table');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    logs.forEach(l => {
+      tbody.innerHTML += `
+        <tr class="hover:bg-slate-50">
+          <td class="p-2.5 font-mono text-[11px] text-slate-500">${(l.timestamp || '').replace('T', ' ').split('.')[0]}</td>
+          <td class="p-2.5 font-bold text-slate-800">${l.username}</td>
+          <td class="p-2.5"><span class="px-2 py-0.5 rounded bg-purple-50 text-purple-800 font-mono text-[10px] font-bold">${l.action}</span></td>
+          <td class="p-2.5 text-slate-600">${l.entity_type}${l.entity_id ? ' #' + l.entity_id : ''}</td>
+          <td class="p-2.5 font-mono text-[10px] text-slate-500 max-w-xs truncate">${l.details_json || ''}</td>
+        </tr>
+      `;
+    });
+  } catch (e) { console.error('Audit logs error:', e); }
+}
+
+async function loadAdminSettings() {
+  try {
+    const res = await apiFetch(`${API_BASE}/admin/settings`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const s = data.settings || {};
+    if (document.getElementById('set-calib-mm')) document.getElementById('set-calib-mm').value = s.calibration_default_mm_per_pixel ?? 0.25;
+    if (document.getElementById('set-max-upload')) document.getElementById('set-max-upload').value = s.max_upload_size_mb ?? 20;
+    if (document.getElementById('set-auto-maint')) document.getElementById('set-auto-maint').checked = Boolean(s.auto_maintenance_dispatch_enabled);
+    if (document.getElementById('set-pe-signoff')) document.getElementById('set-pe-signoff').checked = Boolean(s.require_pe_signoff_for_critical);
+  } catch (e) { console.error('Settings load error:', e); }
+}
+
+async function saveAdminSystemSettings(e) {
+  e.preventDefault();
+  const payload = {
+    calibration_default_mm_per_pixel: parseFloat(document.getElementById('set-calib-mm').value),
+    max_upload_size_mb: parseInt(document.getElementById('set-max-upload').value, 10),
+    auto_maintenance_dispatch_enabled: document.getElementById('set-auto-maint').checked,
+    require_pe_signoff_for_critical: document.getElementById('set-pe-signoff').checked
+  };
+  try {
+    const res = await apiFetch(`${API_BASE}/admin/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      alert('System settings saved and logged to audit trail.');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert(err.detail || 'Could not save settings');
+    }
+  } catch (err) { console.error(err); }
 }
 
 // -------------------------------------------------------------

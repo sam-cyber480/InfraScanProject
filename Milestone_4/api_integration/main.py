@@ -57,8 +57,11 @@ from shared.schemas.schemas import (
 )
 
 # Milestone 1 Modules
-from Milestone_1.auth_module.auth_routes import router as auth_router
-from Milestone_1.auth_module.rbac import get_current_user, require_roles, ROLE_CIVIL_ENGINEER, ROLE_ADMIN, ROLE_MAINTENANCE
+from Milestone_1.auth_module.auth_routes import router as auth_router, admin_router
+from Milestone_1.auth_module.rbac import (
+    get_current_user, require_roles, canonicalize_role, seed_default_role_permissions,
+    ROLE_CIVIL_ENGINEER, ROLE_ADMIN, ROLE_MAINTENANCE, ROLE_INSPECTOR, ROLE_MANAGER
+)
 from Milestone_1.asset_management.asset_routes import router as asset_router
 from Milestone_1.asset_management.inspection_routes import router as inspection_router
 from Milestone_1.upload_validation.upload_routes import router as upload_router
@@ -89,6 +92,7 @@ from Milestone_3.damage_analytics import compute_comprehensive_damage_analytics
 # Milestone 4 Modules
 from Milestone_4.dashboards.dashboard_service import (
     get_inspector_dashboard, get_civil_engineer_dashboard,
+    get_maintenance_engineer_dashboard,
     get_infrastructure_manager_dashboard, get_administrator_dashboard
 )
 from Milestone_4.reporting_system.report_generator import (
@@ -124,6 +128,7 @@ app.add_middleware(
 
 # Mount Routers from Milestone 1
 app.include_router(auth_router, prefix=settings.API_V1_STR)
+app.include_router(admin_router, prefix=settings.API_V1_STR)
 app.include_router(asset_router, prefix=settings.API_V1_STR)
 app.include_router(inspection_router, prefix=settings.API_V1_STR)
 app.include_router(upload_router, prefix=settings.API_V1_STR)
@@ -156,7 +161,7 @@ progression_analyzer = DamageProgressionAnalyzer()
 def run_ai_damage_assessment(
     image_id: int,
     mm_per_pixel: Optional[float] = Query(None, description="Calibration factor in mm per pixel"),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles([ROLE_INSPECTOR, ROLE_CIVIL_ENGINEER, ROLE_ADMIN])),
     db: Session = Depends(get_db)
 ):
     """
@@ -177,6 +182,12 @@ def run_ai_damage_assessment(
     image = db.query(InspectionImage).filter(InspectionImage.id == image_id).first()
     if not image:
         raise HTTPException(status_code=404, detail="Inspection image not found")
+    if (
+        canonicalize_role(current_user.role) == ROLE_INSPECTOR
+        and image.inspection
+        and image.inspection.inspector_id != current_user.id
+    ):
+        raise HTTPException(status_code=403, detail="Access denied. Inspectors may only analyze their own inspection images.")
 
     full_path = settings.BASE_DIR / image.file_path
     if not full_path.exists():
@@ -411,7 +422,7 @@ def run_ai_damage_assessment(
 # -------------------------------------------------------------
 # Advanced Inspection Features: Quality, Calibration, Pipeline, Augmentation & Metadata
 # -------------------------------------------------------------
-@app.get(f"{settings.API_V1_STR}/inspections/{{image_id}}/quality")
+@app.get(f"{settings.API_V1_STR}/inspections/{{image_id}}/quality", dependencies=[Depends(get_current_user)])
 def get_image_quality(image_id: int, db: Session = Depends(get_db)):
     image = db.query(InspectionImage).filter(InspectionImage.id == image_id).first()
     if not image:
@@ -430,7 +441,7 @@ def get_image_quality(image_id: int, db: Session = Depends(get_db)):
     return quality
 
 
-@app.get(f"{settings.API_V1_STR}/inspections/{{image_id}}/augmentations")
+@app.get(f"{settings.API_V1_STR}/inspections/{{image_id}}/augmentations", dependencies=[Depends(get_current_user)])
 def get_image_augmentations(image_id: int, db: Session = Depends(get_db)):
     image = db.query(InspectionImage).filter(InspectionImage.id == image_id).first()
     if not image:
@@ -478,7 +489,7 @@ class CalibrationRequest(BaseModel):
     mm_per_pixel: Optional[float] = None
 
 
-@app.post(f"{settings.API_V1_STR}/inspections/{{image_id}}/calibrate")
+@app.post(f"{settings.API_V1_STR}/inspections/{{image_id}}/calibrate", dependencies=[Depends(require_roles([ROLE_INSPECTOR, ROLE_CIVIL_ENGINEER, ROLE_ADMIN]))])
 def calibrate_inspection_image(
     image_id: int,
     cal_in: CalibrationRequest,
@@ -547,7 +558,7 @@ def calibrate_inspection_image(
     }
 
 
-@app.get(f"{settings.API_V1_STR}/inspections/{{image_id}}/pipeline")
+@app.get(f"{settings.API_V1_STR}/inspections/{{image_id}}/pipeline", dependencies=[Depends(get_current_user)])
 def get_pipeline_stages(image_id: int, db: Session = Depends(get_db)):
     image = db.query(InspectionImage).filter(InspectionImage.id == image_id).first()
     if not image:
@@ -665,7 +676,7 @@ def get_pipeline_stages(image_id: int, db: Session = Depends(get_db)):
     }
 
 
-@app.get(f"{settings.API_V1_STR}/inspections/{{image_id}}/metadata")
+@app.get(f"{settings.API_V1_STR}/inspections/{{image_id}}/metadata", dependencies=[Depends(get_current_user)])
 def get_image_inspection_metadata(image_id: int, db: Session = Depends(get_db)):
     image = db.query(InspectionImage).filter(InspectionImage.id == image_id).first()
     if not image:
@@ -717,11 +728,11 @@ def get_image_inspection_metadata(image_id: int, db: Session = Depends(get_db)):
 # -------------------------------------------------------------
 # Module 14: Geospatial Damage Mapping
 # -------------------------------------------------------------
-@app.get(f"{settings.API_V1_STR}/mapping/geojson")
+@app.get(f"{settings.API_V1_STR}/mapping/geojson", dependencies=[Depends(require_roles([ROLE_CIVIL_ENGINEER, ROLE_MAINTENANCE, ROLE_MANAGER, ROLE_ADMIN]))])
 def get_map_geojson(asset_type: Optional[str] = None, db: Session = Depends(get_db)):
     return generate_geospatial_geojson(db, asset_type=asset_type)
 
-@app.get(f"{settings.API_V1_STR}/mapping/hotspots")
+@app.get(f"{settings.API_V1_STR}/mapping/hotspots", dependencies=[Depends(require_roles([ROLE_CIVIL_ENGINEER, ROLE_MAINTENANCE, ROLE_MANAGER, ROLE_ADMIN]))])
 def get_map_hotspots(db: Session = Depends(get_db)):
     return calculate_damage_hotspots(db)
 
@@ -729,7 +740,7 @@ def get_map_hotspots(db: Session = Depends(get_db)):
 # -------------------------------------------------------------
 # Module 15: Damage Progression & Historical Analysis
 # -------------------------------------------------------------
-@app.get(f"{settings.API_V1_STR}/progression/compare")
+@app.get(f"{settings.API_V1_STR}/progression/compare", dependencies=[Depends(require_roles([ROLE_CIVIL_ENGINEER, ROLE_MANAGER, ROLE_ADMIN]))])
 def compare_asset_inspections(
     prev_inspection_id: int,
     curr_inspection_id: int,
@@ -797,7 +808,7 @@ def compare_asset_inspections(
         "comparison_results": comparison
     }
 
-@app.get(f"{settings.API_V1_STR}/progression/asset/{{asset_id}}")
+@app.get(f"{settings.API_V1_STR}/progression/asset/{{asset_id}}", dependencies=[Depends(require_roles([ROLE_CIVIL_ENGINEER, ROLE_MANAGER, ROLE_ADMIN]))])
 def get_asset_inspection_progression_history(asset_id: int, db: Session = Depends(get_db)):
     asset = db.query(InfrastructureAsset).filter(InfrastructureAsset.id == asset_id).first()
     if not asset:
@@ -851,7 +862,7 @@ def get_asset_inspection_progression_history(asset_id: int, db: Session = Depend
 # -------------------------------------------------------------
 # Module 17 & 18: Infrastructure Damage Analytics
 # -------------------------------------------------------------
-@app.get(f"{settings.API_V1_STR}/analytics/overview")
+@app.get(f"{settings.API_V1_STR}/analytics/overview", dependencies=[Depends(require_roles([ROLE_CIVIL_ENGINEER, ROLE_MANAGER, ROLE_ADMIN]))])
 def get_damage_analytics(db: Session = Depends(get_db)):
     return compute_comprehensive_damage_analytics(db)
 
@@ -878,9 +889,15 @@ def api_calculate_maintenance_priority(
 @app.get(f"{settings.API_V1_STR}/maintenance", response_model=List[MaintenanceTaskOut])
 def list_maintenance_tasks(
     status_filter: Optional[str] = Query(None, alias="status"),
+    current_user: User = Depends(require_roles([ROLE_MAINTENANCE, ROLE_MANAGER, ROLE_CIVIL_ENGINEER, ROLE_ADMIN])),
     db: Session = Depends(get_db)
 ):
+    from sqlalchemy import or_
     query = db.query(MaintenanceTask)
+    if canonicalize_role(current_user.role) == ROLE_MAINTENANCE:
+        query = query.filter(
+            or_(MaintenanceTask.assigned_to_id == current_user.id, MaintenanceTask.assigned_to_id == None)
+        )
     if status_filter:
         query = query.filter(MaintenanceTask.status == status_filter)
     return query.order_by(MaintenanceTask.created_at.desc()).all()
@@ -888,7 +905,7 @@ def list_maintenance_tasks(
 @app.post(f"{settings.API_V1_STR}/maintenance", response_model=MaintenanceTaskOut)
 def create_manual_maintenance_task(
     task_in: MaintenanceTaskCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles([ROLE_MAINTENANCE, ROLE_MANAGER, ROLE_CIVIL_ENGINEER, ROLE_ADMIN])),
     db: Session = Depends(get_db)
 ):
     task = MaintenanceTask(
@@ -912,11 +929,19 @@ def create_manual_maintenance_task(
 def update_maintenance_task(
     task_id: int,
     update_in: MaintenanceTaskUpdate,
+    current_user: User = Depends(require_roles([ROLE_MAINTENANCE, ROLE_MANAGER, ROLE_ADMIN])),
     db: Session = Depends(get_db)
 ):
     task = db.query(MaintenanceTask).filter(MaintenanceTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Maintenance task not found")
+
+    if (
+        canonicalize_role(current_user.role) == ROLE_MAINTENANCE
+        and task.assigned_to_id is not None
+        and task.assigned_to_id != current_user.id
+    ):
+        raise HTTPException(status_code=403, detail="Access denied. Task is assigned to another maintenance engineer.")
 
     data = update_in.model_dump(exclude_unset=True)
     for k, v in data.items():
@@ -924,28 +949,55 @@ def update_maintenance_task(
     if update_in.status == "Completed" and not task.resolved_at:
         task.resolved_at = datetime.utcnow()
 
+    db.add(AuditLog(
+        user_id=current_user.id,
+        username=current_user.username,
+        action="MAINTENANCE_UPDATED",
+        entity_type="MaintenanceTask",
+        entity_id=task.id,
+        details_json=f'{{"status": "{task.status}"}}'
+    ))
     db.commit()
     db.refresh(task)
     return task
 
 
 # -------------------------------------------------------------
-# Module 17: Infrastructure Inspection Dashboards
+# Module 17: Infrastructure Inspection Dashboards (Strictly Role-Protected)
 # -------------------------------------------------------------
 @app.get(f"{settings.API_V1_STR}/dashboards/inspector")
-def api_inspector_dashboard(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def api_inspector_dashboard(
+    current_user: User = Depends(require_roles([ROLE_INSPECTOR, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
     return get_inspector_dashboard(db, inspector_id=current_user.id)
 
 @app.get(f"{settings.API_V1_STR}/dashboards/engineer")
-def api_engineer_dashboard(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def api_engineer_dashboard(
+    current_user: User = Depends(require_roles([ROLE_CIVIL_ENGINEER, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
     return get_civil_engineer_dashboard(db)
 
+@app.get(f"{settings.API_V1_STR}/dashboards/maintenance")
+def api_maintenance_dashboard(
+    current_user: User = Depends(require_roles([ROLE_MAINTENANCE, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
+    return get_maintenance_engineer_dashboard(db, user_id=current_user.id)
+
 @app.get(f"{settings.API_V1_STR}/dashboards/manager")
-def api_manager_dashboard(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def api_manager_dashboard(
+    current_user: User = Depends(require_roles([ROLE_MANAGER, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
     return get_infrastructure_manager_dashboard(db)
 
 @app.get(f"{settings.API_V1_STR}/dashboards/admin")
-def api_admin_dashboard(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def api_admin_dashboard(
+    current_user: User = Depends(require_roles([ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
     return get_administrator_dashboard(db)
 
 
@@ -1089,8 +1141,21 @@ def _record_report_in_db(db: Session, inspection_id: int, report_type: str, file
     except Exception as e:
         logger.warning(f"Report logging to DB warning: {e}")
 
+def _assert_report_access(inspection_id: int, current_user: User, db: Session):
+    insp = db.query(Inspection).filter(Inspection.id == inspection_id).first()
+    if not insp:
+        raise HTTPException(status_code=404, detail="Inspection record not found")
+    if canonicalize_role(current_user.role) == ROLE_INSPECTOR and insp.inspector_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Access denied. Inspectors can only export their own inspections.")
+    return insp
+
 @app.get(f"{settings.API_V1_STR}/reports/pdf/{{inspection_id}}")
-def download_pdf_report(inspection_id: int, db: Session = Depends(get_db)):
+def download_pdf_report(
+    inspection_id: int,
+    current_user: User = Depends(require_roles([ROLE_INSPECTOR, ROLE_CIVIL_ENGINEER, ROLE_MANAGER, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
+    _assert_report_access(inspection_id, current_user, db)
     report_dict = build_report_data_dict(inspection_id, db)
     pdf_path = generate_pdf_report(report_dict)
     _record_report_in_db(db, inspection_id, "PDF", pdf_path, report_dict)
@@ -1101,7 +1166,12 @@ def download_pdf_report(inspection_id: int, db: Session = Depends(get_db)):
     )
 
 @app.get(f"{settings.API_V1_STR}/reports/csv/{{inspection_id}}")
-def download_csv_report(inspection_id: int, db: Session = Depends(get_db)):
+def download_csv_report(
+    inspection_id: int,
+    current_user: User = Depends(require_roles([ROLE_INSPECTOR, ROLE_CIVIL_ENGINEER, ROLE_MANAGER, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
+    _assert_report_access(inspection_id, current_user, db)
     report_dict = build_report_data_dict(inspection_id, db)
     csv_path = generate_csv_report(report_dict)
     _record_report_in_db(db, inspection_id, "CSV", csv_path, report_dict)
@@ -1112,7 +1182,12 @@ def download_csv_report(inspection_id: int, db: Session = Depends(get_db)):
     )
 
 @app.get(f"{settings.API_V1_STR}/reports/excel/{{inspection_id}}")
-def download_excel_report(inspection_id: int, db: Session = Depends(get_db)):
+def download_excel_report(
+    inspection_id: int,
+    current_user: User = Depends(require_roles([ROLE_INSPECTOR, ROLE_CIVIL_ENGINEER, ROLE_MANAGER, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
+    _assert_report_access(inspection_id, current_user, db)
     report_dict = build_report_data_dict(inspection_id, db)
     excel_path = generate_excel_report(report_dict)
     _record_report_in_db(db, inspection_id, "EXCEL", excel_path, report_dict)
@@ -1123,7 +1198,10 @@ def download_excel_report(inspection_id: int, db: Session = Depends(get_db)):
     )
 
 @app.get(f"{settings.API_V1_STR}/reports/bulk/csv")
-def download_bulk_csv_report(db: Session = Depends(get_db)):
+def download_bulk_csv_report(
+    current_user: User = Depends(require_roles([ROLE_CIVIL_ENGINEER, ROLE_MANAGER, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
     inspections = db.query(Inspection).all()
     reports_data = [build_report_data_dict(i.id, db) for i in inspections]
     csv_path = generate_bulk_csv_report(reports_data)
@@ -1134,7 +1212,10 @@ def download_bulk_csv_report(db: Session = Depends(get_db)):
     )
 
 @app.get(f"{settings.API_V1_STR}/reports/bulk/excel")
-def download_bulk_excel_report(db: Session = Depends(get_db)):
+def download_bulk_excel_report(
+    current_user: User = Depends(require_roles([ROLE_CIVIL_ENGINEER, ROLE_MANAGER, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
     inspections = db.query(Inspection).all()
     reports_data = [build_report_data_dict(i.id, db) for i in inspections]
     excel_path = generate_bulk_excel_report(reports_data)
@@ -1145,15 +1226,26 @@ def download_bulk_excel_report(db: Session = Depends(get_db)):
     )
 
 @app.get(f"{settings.API_V1_STR}/reports", response_model=List[InspectionReportOut])
-def list_inspection_reports(db: Session = Depends(get_db)):
+def list_inspection_reports(
+    current_user: User = Depends(require_roles([ROLE_CIVIL_ENGINEER, ROLE_MANAGER, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
     return db.query(InspectionReport).order_by(InspectionReport.generated_at.desc()).all()
 
 @app.get(f"{settings.API_V1_STR}/reports/json/{{inspection_id}}")
-def get_json_report(inspection_id: int, db: Session = Depends(get_db)):
+def get_json_report(
+    inspection_id: int,
+    current_user: User = Depends(require_roles([ROLE_INSPECTOR, ROLE_CIVIL_ENGINEER, ROLE_MANAGER, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
+    _assert_report_access(inspection_id, current_user, db)
     return build_report_data_dict(inspection_id, db)
 
 @app.get(f"{settings.API_V1_STR}/maintenance/check-deadlines")
-def api_check_maintenance_deadlines(db: Session = Depends(get_db)):
+def api_check_maintenance_deadlines(
+    current_user: User = Depends(require_roles([ROLE_MAINTENANCE, ROLE_MANAGER, ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
     alerts_dispatched = check_and_notify_upcoming_deadlines(db)
     return {"status": "success", "alerts_dispatched": alerts_dispatched}
 
@@ -1175,21 +1267,53 @@ def get_my_notifications(
 
 @app.post(f"{settings.API_V1_STR}/notifications/{{notif_id}}/read")
 @app.put(f"{settings.API_V1_STR}/notifications/{{notif_id}}/read")
-def read_notification(notif_id: int, db: Session = Depends(get_db)):
-    success = mark_notification_read(db, notif_id)
-    if not success:
+def read_notification(
+    notif_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    notif = db.query(Notification).filter(Notification.id == notif_id).first()
+    if not notif:
         raise HTTPException(status_code=404, detail="Notification not found")
+    if canonicalize_role(current_user.role) != ROLE_ADMIN and notif.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Access denied. Cannot modify another user's notification.")
+    mark_notification_read(db, notif_id)
     return {"status": "success", "id": notif_id, "is_read": True}
 
 
 # -------------------------------------------------------------
-# Module 21: Model Management & Versioning
+# Module 21: Model Management & Versioning (Administrator-Only)
 # -------------------------------------------------------------
 @app.get(f"{settings.API_V1_STR}/models", response_model=List[ModelVersionOut])
-def list_registered_models(db: Session = Depends(get_db)):
+def list_registered_models(
+    current_user: User = Depends(require_roles([ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
     return db.query(ModelVersion).all()
 
-@app.get(f"{settings.API_V1_STR}/models/benchmarks")
+@app.put(f"{settings.API_V1_STR}/models/{{model_id}}/toggle", response_model=ModelVersionOut)
+def toggle_model_active_status(
+    model_id: int,
+    current_user: User = Depends(require_roles([ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
+    model = db.query(ModelVersion).filter(ModelVersion.id == model_id).first()
+    if not model:
+        raise HTTPException(status_code=404, detail="Model version not found")
+    model.is_active = not model.is_active
+    db.add(AuditLog(
+        user_id=current_user.id,
+        username=current_user.username,
+        action="MODEL_STATUS_TOGGLED",
+        entity_type="ModelVersion",
+        entity_id=model.id,
+        details_json=f'{{"model_name": "{model.model_name}", "is_active": {str(model.is_active).lower()}}}'
+    ))
+    db.commit()
+    db.refresh(model)
+    return model
+
+@app.get(f"{settings.API_V1_STR}/models/benchmarks", dependencies=[Depends(require_roles([ROLE_ADMIN]))])
 def get_model_benchmarks():
     try:
         zoo = AdvancedModelZoo()
@@ -1207,7 +1331,11 @@ def api_system_health(db: Session = Depends(get_db)):
     return check_system_health(db)
 
 @app.get(f"{settings.API_V1_STR}/telemetry/audit", response_model=List[AuditLogOut])
-def api_audit_trail(limit: int = 50, db: Session = Depends(get_db)):
+def api_audit_trail(
+    limit: int = 50,
+    current_user: User = Depends(require_roles([ROLE_ADMIN])),
+    db: Session = Depends(get_db)
+):
     logs = db.query(AuditLog).order_by(AuditLog.timestamp.desc()).limit(limit).all()
     return logs
 
@@ -1225,6 +1353,11 @@ def serve_index():
 @app.on_event("startup")
 def startup_event():
     init_db()
-    # Check if seed is needed
     from shared.sample_data.seed_data import seed_database
     seed_database()
+    from shared.database.db import SessionLocal
+    db = SessionLocal()
+    try:
+        seed_default_role_permissions(db)
+    finally:
+        db.close()

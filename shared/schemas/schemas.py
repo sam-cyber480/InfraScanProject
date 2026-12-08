@@ -13,6 +13,40 @@ class UserBase(BaseModel):
 class UserCreate(UserBase):
     password: str
 
+class UserAdminUpdate(BaseModel):
+    full_name: Optional[str] = None
+    role: Optional[str] = None
+    department: Optional[str] = None
+    is_active: Optional[bool] = None
+
+class RolePermissionOut(BaseModel):
+    id: int
+    role_name: str
+    allowed_modules: List[str] = []
+    can_create_assets: bool
+    can_delete_assets: bool
+    can_create_inspections: bool
+    can_review_inspections: bool
+    can_manage_maintenance: bool
+    can_manage_users: bool
+    can_manage_models: bool
+    can_view_audit_logs: bool
+
+class RolePermissionUpdate(BaseModel):
+    allowed_modules: Optional[List[str]] = None
+    can_create_assets: Optional[bool] = None
+    can_delete_assets: Optional[bool] = None
+    can_create_inspections: Optional[bool] = None
+    can_review_inspections: Optional[bool] = None
+    can_manage_maintenance: Optional[bool] = None
+    can_manage_users: Optional[bool] = None
+    can_manage_models: Optional[bool] = None
+    can_view_audit_logs: Optional[bool] = None
+
+class InspectionReviewRequest(BaseModel):
+    review_status: str
+    review_notes: Optional[str] = None
+
 class UserLogin(BaseModel):
     username: str
     password: str

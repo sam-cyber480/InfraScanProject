@@ -237,7 +237,7 @@ class TestAuthIntegration(unittest.TestCase):
         if not real_img_path.exists():
             real_img_path = Path("InfraScanProject/uploads/34409fe3d43b_drone_pier_4k.jpg")
         with open(real_img_path, "rb") as f:
-            val_res = self.client.post("/api/v1/upload/validate-only", files={"file": ("drone_test.jpg", f, "image/jpeg")})
+            val_res = self.client.post("/api/v1/upload/validate-only", files={"file": ("drone_test.jpg", f, "image/jpeg")}, headers=headers)
         self.assertEqual(val_res.status_code, 200)
         self.assertTrue(val_res.json()["is_valid"])
 

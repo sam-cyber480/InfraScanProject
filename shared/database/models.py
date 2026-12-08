@@ -314,3 +314,21 @@ class InspectionReport(Base):
     inspection = relationship("Inspection", back_populates="reports")
     generated_by = relationship("User")
 
+
+class RolePermission(Base):
+    __tablename__ = "role_permissions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    role_name = Column(String(50), unique=True, index=True, nullable=False)
+    allowed_modules_json = Column(Text, nullable=False)  # JSON list of permitted UI tabs/modules
+    can_create_assets = Column(Boolean, default=False)
+    can_delete_assets = Column(Boolean, default=False)
+    can_create_inspections = Column(Boolean, default=False)
+    can_review_inspections = Column(Boolean, default=False)
+    can_manage_maintenance = Column(Boolean, default=False)
+    can_manage_users = Column(Boolean, default=False)
+    can_manage_models = Column(Boolean, default=False)
+    can_view_audit_logs = Column(Boolean, default=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+

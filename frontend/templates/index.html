@@ -14,8 +14,8 @@
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
-    .hidden { display: none !important; }
     .tab-active { border-bottom: 2px solid #2563eb; color: #2563eb; font-weight: 600; }
+    .sidebar-item-active { background-color: #eff6ff; color: #1d4ed8; font-weight: 700; border-left: 3px solid #2563eb; }
     .vis-subtab-active { background-color: #2563eb !important; color: #ffffff !important; }
     #map { height: 500px; width: 100%; z-index: 10; border-radius: 0.75rem; }
     .glass-card { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(8px); }
@@ -92,42 +92,16 @@
       </div>
     </div>
 
-    <!-- NAVIGATION TABS (Protected) -->
-    <nav id="main-nav" class="hidden bg-slate-800/90 border-t border-slate-700/60 px-4">
-      <div class="max-w-7xl mx-auto flex space-x-1 sm:space-x-6 overflow-x-auto text-xs sm:text-sm">
-        <button onclick="switchTab('dashboard')" class="tab-btn py-3 px-2 border-b-2 border-transparent text-slate-300 hover:text-white transition flex items-center space-x-2 tab-active" data-tab="dashboard">
-          <i class="fa-solid fa-chart-pie"></i><span>Dashboard</span>
-        </button>
-        <button onclick="switchTab('assets')" class="tab-btn py-3 px-2 border-b-2 border-transparent text-slate-300 hover:text-white transition flex items-center space-x-2" data-tab="assets">
-          <i class="fa-solid fa-building-columns"></i><span>Assets</span>
-        </button>
-        <button onclick="switchTab('inspect')" class="tab-btn py-3 px-2 border-b-2 border-transparent text-slate-300 hover:text-white transition flex items-center space-x-2" data-tab="inspect">
-          <i class="fa-solid fa-camera"></i><span>Inspection & Ingestion</span>
-        </button>
-        <button onclick="switchTab('visualizer')" class="tab-btn py-3 px-2 border-b-2 border-transparent text-slate-300 hover:text-white transition flex items-center space-x-2" data-tab="visualizer">
-          <i class="fa-solid fa-microscope"></i><span>AI Visualizer</span>
-        </button>
-        <button onclick="switchTab('map-view')" class="tab-btn py-3 px-2 border-b-2 border-transparent text-slate-300 hover:text-white transition flex items-center space-x-2" data-tab="map-view">
-          <i class="fa-solid fa-map-location-dot"></i><span>Geospatial Map</span>
-        </button>
-        <button onclick="switchTab('progression')" class="tab-btn py-3 px-2 border-b-2 border-transparent text-slate-300 hover:text-white transition flex items-center space-x-2" data-tab="progression">
-          <i class="fa-solid fa-clock-rotate-left"></i><span>Progression</span>
-        </button>
-        <button onclick="switchTab('maintenance')" class="tab-btn py-3 px-2 border-b-2 border-transparent text-slate-300 hover:text-white transition flex items-center space-x-2" data-tab="maintenance">
-          <i class="fa-solid fa-wrench"></i><span>Maintenance</span>
-        </button>
-        <button onclick="switchTab('reports')" class="tab-btn py-3 px-2 border-b-2 border-transparent text-slate-300 hover:text-white transition flex items-center space-x-2" data-tab="reports">
-          <i class="fa-solid fa-file-pdf"></i><span>Reports</span>
-        </button>
-        <button onclick="switchTab('models')" class="tab-btn py-3 px-2 border-b-2 border-transparent text-slate-300 hover:text-white transition flex items-center space-x-2" data-tab="models">
-          <i class="fa-solid fa-brain"></i><span>Model Zoo</span>
-        </button>
+    <!-- ROLE-BASED NAVIGATION BAR (Mobile helper; desktop uses left sidebar) -->
+    <nav id="main-nav" class="hidden lg:hidden bg-slate-800/90 border-t border-slate-700/60 px-4">
+      <div id="mobile-nav-list" class="max-w-7xl mx-auto flex space-x-2 overflow-x-auto text-xs py-1">
+        <!-- Populated dynamically strictly for logged-in user's role -->
       </div>
     </nav>
   </header>
 
   <!-- MAIN CONTAINER -->
-  <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
+  <main class="flex-1 max-w-[1440px] w-full mx-auto p-4 sm:p-6">
 
     <!-- AUTHENTICATION SECTION (Visible when logged out) -->
     <section id="auth-section" class="w-full max-w-md mx-auto py-10">
@@ -258,11 +232,11 @@
                 <div>
                   <label for="reg-role" class="block font-bold text-slate-700 mb-1">Role</label>
                   <select id="reg-role" required class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-800 text-xs">
-                    <option value="inspector">Field Inspector</option>
-                    <option value="civil_eng">Civil Engineer</option>
-                    <option value="maint_eng">Maintenance Engineer</option>
-                    <option value="manager">Infrastructure Manager</option>
-                    <option value="admin">System Administrator</option>
+                    <option value="Infrastructure Inspector">Infrastructure Inspector</option>
+                    <option value="Civil Engineer">Civil Engineer</option>
+                    <option value="Maintenance Engineer">Maintenance Engineer</option>
+                    <option value="Infrastructure Manager">Infrastructure Manager</option>
+                    <option value="Administrator">Administrator</option>
                   </select>
                 </div>
                 <div>
@@ -312,72 +286,517 @@
     </section>
 
     <!-- AUTHENTICATED APPLICATION VIEW (Hidden until signed in) -->
-    <div id="authenticated-view" class="hidden space-y-6">
+    <div id="authenticated-view" class="hidden">
+      <div class="flex flex-col lg:flex-row gap-6 items-start">
 
-    <!-- TAB 1: ROLE-BASED DASHBOARD -->
+        <!-- ROLE-SPECIFIC SIDEBAR NAVIGATION -->
+        <aside id="role-sidebar" class="w-full lg:w-64 shrink-0 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden lg:sticky lg:top-20">
+          <!-- Role Identity Header -->
+          <div id="sidebar-role-banner" class="p-4 bg-gradient-to-br from-blue-700 to-blue-900 text-white">
+            <div class="flex items-center space-x-3">
+              <div id="sidebar-role-icon-box" class="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center text-lg">
+                <i id="sidebar-role-icon" class="fa-solid fa-hard-hat"></i>
+              </div>
+              <div class="min-w-0">
+                <div id="sidebar-user-name" class="text-sm font-bold truncate">User</div>
+                <div id="sidebar-role-label" class="text-[11px] font-semibold text-white/90 truncate">Role</div>
+              </div>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-white/15 flex items-center justify-between text-[10px] text-white/80">
+              <span id="sidebar-user-dept" class="truncate">Department</span>
+              <span id="sidebar-module-count" class="px-1.5 py-0.5 rounded bg-white/15 font-mono shrink-0">0 modules</span>
+            </div>
+          </div>
+
+          <!-- Dynamic Permitted Navigation Items -->
+          <div class="p-2.5">
+            <div class="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Workspace Navigation</div>
+            <nav id="sidebar-nav-list" class="space-y-1 text-xs">
+              <!-- Populated dynamically by applyRoleInterface() based on backend permissions -->
+            </nav>
+          </div>
+
+          <!-- Sidebar Footer: Role Scope Info -->
+          <div class="px-4 py-3 bg-slate-50 border-t border-slate-100 text-[10px] text-slate-500 space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-bold uppercase tracking-wider text-slate-400">RBAC Scope</span>
+              <span id="sidebar-rbac-badge" class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold">Verified</span>
+            </div>
+            <p id="sidebar-scope-desc" class="leading-snug text-slate-500">Access permissions enforced by JWT & FastAPI RBAC.</p>
+          </div>
+        </aside>
+
+        <!-- MAIN WORKSPACE CONTENT AREA -->
+        <div class="flex-1 min-w-0 w-full space-y-6">
+
+          <!-- RBAC ACCESS DENIED BANNER (Shown if unauthorized tab/route attempted) -->
+          <div id="rbac-denied-banner" class="hidden p-4 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex items-center justify-between shadow-sm">
+            <div class="flex items-center space-x-3">
+              <i class="fa-solid fa-shield-halved text-rose-600 text-lg"></i>
+              <div>
+                <div class="font-bold">Access Restricted (HTTP 403 Forbidden)</div>
+                <div id="rbac-denied-msg" class="text-rose-700 mt-0.5">Your account role does not have permission to access that module.</div>
+              </div>
+            </div>
+            <button onclick="document.getElementById('rbac-denied-banner').classList.add('hidden')" class="text-rose-500 hover:text-rose-800 px-2 py-1">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+
+    <!-- TAB 1: FIVE COMPLETELY DISTINCT ROLE-SPECIFIC DASHBOARDS -->
     <section id="tab-dashboard" class="space-y-6">
-      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 class="text-2xl font-bold text-slate-900" id="dash-title">Infrastructure Health & Defect Intelligence</h1>
-          <p class="text-sm text-slate-500">Live operational monitoring tailored for <span class="font-semibold text-blue-600" id="dash-role-badge">Field Inspector</span></p>
-        </div>
-        <div class="flex space-x-2">
-          <button onclick="seedAndRefresh()" class="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-lg flex items-center space-x-1">
-            <i class="fa-solid fa-arrows-rotate"></i><span>Sync Telemetry</span>
-          </button>
-          <button onclick="switchTab('inspect')" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-md shadow-blue-500/20 flex items-center space-x-2">
-            <i class="fa-solid fa-plus"></i><span>New Inspection Scan</span>
-          </button>
-        </div>
-      </div>
 
-      <!-- KPI Metric Cards Grid -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="dash-kpi-grid">
-        <!-- Populated via JS -->
-      </div>
-
-      <!-- Charts & Tables Layout -->
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <!-- Chart 1: Defect Severity Distribution -->
-        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-          <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wider mb-4 flex items-center justify-between">
-            <span>Damage Severity Distribution</span>
-            <i class="fa-solid fa-chart-pie text-slate-400"></i>
-          </h3>
-          <div class="h-64 flex items-center justify-center">
-            <canvas id="severityChart"></canvas>
+      <!-- ========================================================= -->
+      <!-- DASHBOARD A: INFRASTRUCTURE INSPECTOR                     -->
+      <!-- ========================================================= -->
+      <div id="dash-view-inspector" class="hidden space-y-6">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-xl border-l-4 border-blue-600 border border-slate-200 shadow-sm">
+          <div>
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">Field Operations Workspace</span>
+            <h1 class="text-2xl font-bold text-slate-900 mt-1">Infrastructure Inspector Dashboard</h1>
+            <p class="text-xs text-slate-500 mt-0.5">Showing only inspections assigned to <strong id="insp-dash-name" class="text-blue-700">you</strong>, your assigned assets, and submitted AI results.</p>
+          </div>
+          <div class="flex space-x-2">
+            <button onclick="loadDashboard()" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg flex items-center space-x-1">
+              <i class="fa-solid fa-arrows-rotate"></i><span>Refresh</span>
+            </button>
+            <button onclick="switchTab('inspect')" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow flex items-center space-x-2">
+              <i class="fa-solid fa-camera"></i><span>New Inspection & Upload</span>
+            </button>
           </div>
         </div>
 
-        <!-- Recent Inspections Feed -->
-        <div class="lg:col-span-2 bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4" id="insp-kpi-grid"></div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <!-- Assigned Assets -->
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Assigned Infrastructure Assets</h3>
+              <span class="text-[11px] text-blue-600 cursor-pointer hover:underline" onclick="switchTab('assets')">View All &rarr;</span>
+            </div>
+            <div id="insp-assigned-assets-list" class="space-y-2.5 text-xs"></div>
+          </div>
+
+          <!-- My Inspection History & Results -->
+          <div class="lg:col-span-2 bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">My Assigned Inspections & Submitted Results</h3>
+              <span id="insp-count-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold">0 Records</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead>
+                  <tr class="bg-slate-50 text-slate-500 border-b border-slate-200">
+                    <th class="p-2.5">Inspection UID</th>
+                    <th class="p-2.5">Asset</th>
+                    <th class="p-2.5">Date</th>
+                    <th class="p-2.5">Severity / Defects</th>
+                    <th class="p-2.5">Review</th>
+                    <th class="p-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="insp-history-table" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========================================================= -->
+      <!-- DASHBOARD B: CIVIL ENGINEER                               -->
+      <!-- ========================================================= -->
+      <div id="dash-view-engineer" class="hidden space-y-6">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-xl border-l-4 border-indigo-600 border border-slate-200 shadow-sm">
           <div>
-            <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wider mb-3 flex items-center justify-between">
-              <span>Recent Infrastructure Inspections</span>
-              <span class="text-xs font-normal text-blue-600 cursor-pointer hover:underline" onclick="switchTab('assets')">View All Assets &rarr;</span>
-            </h3>
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">Structural Forensics & PE Review</span>
+            <h1 class="text-2xl font-bold text-slate-900 mt-1">Civil Engineer Review Dashboard</h1>
+            <p class="text-xs text-slate-500 mt-0.5">Review AI crack geometry, validate severity assessments, record engineering approvals, and export structural reports.</p>
+          </div>
+          <div class="flex space-x-2">
+            <button onclick="loadDashboard()" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg flex items-center space-x-1">
+              <i class="fa-solid fa-arrows-rotate"></i><span>Refresh Queue</span>
+            </button>
+            <button onclick="switchTab('reports')" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg shadow flex items-center space-x-2">
+              <i class="fa-solid fa-file-pdf"></i><span>Inspection Reports</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3" id="eng-kpi-grid"></div>
+
+        <!-- Inspections Awaiting Engineering Review Queue -->
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Inspections Awaiting Engineering Review</h3>
+              <p class="text-[11px] text-slate-500">Verify AI confidence, crack width/length measurements, and record PE determination</p>
+            </div>
+            <span id="eng-queue-badge" class="text-xs px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-bold">0 Pending Review</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead>
+                <tr class="bg-slate-50 text-slate-500 border-b border-slate-200">
+                  <th class="p-2.5">Inspection UID</th>
+                  <th class="p-2.5">Structure</th>
+                  <th class="p-2.5">Crack Measurements</th>
+                  <th class="p-2.5">Severity & Conf.</th>
+                  <th class="p-2.5">Review Status</th>
+                  <th class="p-2.5 text-right">Engineering Actions</th>
+                </tr>
+              </thead>
+              <tbody id="eng-review-queue-table" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Analytics & Reports Row -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider mb-3">Damage Severity Distribution</h3>
+            <div class="h-56 flex items-center justify-center"><canvas id="engineerSeverityChart"></canvas></div>
+          </div>
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Detected Crack Morphologies</h3>
+            <div id="eng-morphology-list" class="space-y-2 text-xs"></div>
+          </div>
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Recent Structural Reports</h3>
+              <span class="text-[11px] text-indigo-600 cursor-pointer hover:underline" onclick="switchTab('reports')">All Reports &rarr;</span>
+            </div>
+            <div id="eng-recent-reports" class="space-y-2 text-xs"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========================================================= -->
+      <!-- DASHBOARD C: MAINTENANCE ENGINEER                         -->
+      <!-- ========================================================= -->
+      <div id="dash-view-maintenance" class="hidden space-y-6">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-xl border-l-4 border-amber-500 border border-slate-200 shadow-sm">
+          <div>
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Field Rehabilitation & Repair Operations</span>
+            <h1 class="text-2xl font-bold text-slate-900 mt-1">Maintenance Engineer Dashboard</h1>
+            <p class="text-xs text-slate-500 mt-0.5">Manage assigned repair work orders, inspect defects requiring rehabilitation, record repair notes, and track SLA deadlines.</p>
+          </div>
+          <div class="flex space-x-2">
+            <button onclick="checkUpcomingMaintenanceDeadlines()" class="px-3 py-2 bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-semibold rounded-lg flex items-center space-x-1.5">
+              <i class="fa-solid fa-bell"></i><span>Scan 72h Deadlines</span>
+            </button>
+            <button onclick="switchTab('maintenance')" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg shadow flex items-center space-x-2">
+              <i class="fa-solid fa-wrench"></i><span>All Work Orders</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4" id="maint-kpi-grid"></div>
+
+        <!-- Assigned Maintenance Work Queue -->
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Assigned Maintenance Work & Defects Requiring Repair</h3>
+            <span id="maint-active-badge" class="text-xs px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">0 Active</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead>
+                <tr class="bg-slate-50 text-slate-500 border-b border-slate-200">
+                  <th class="p-2.5">Work Order & Defect</th>
+                  <th class="p-2.5">Infrastructure Asset</th>
+                  <th class="p-2.5">Priority</th>
+                  <th class="p-2.5">SLA Deadline</th>
+                  <th class="p-2.5">Status</th>
+                  <th class="p-2.5 text-right">Update Repair</th>
+                </tr>
+              </thead>
+              <tbody id="maint-active-table" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Status Chart & Completed History -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Work Order Status Overview</h3>
+            <div class="h-52"><canvas id="maintStatusChart"></canvas></div>
+            <div class="pt-3 border-t border-slate-100">
+              <h4 class="text-[11px] font-bold text-rose-700 uppercase mb-2">Upcoming Deadlines (&le; 7 Days)</h4>
+              <div id="maint-deadlines-list" class="space-y-1.5 text-xs"></div>
+            </div>
+          </div>
+          <div class="lg:col-span-2 bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Completed Maintenance History</h3>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead>
+                  <tr class="bg-slate-50 text-slate-500 border-b border-slate-200">
+                    <th class="p-2.5">Work Order</th>
+                    <th class="p-2.5">Asset</th>
+                    <th class="p-2.5">Completed On</th>
+                    <th class="p-2.5">Maintenance Notes</th>
+                  </tr>
+                </thead>
+                <tbody id="maint-history-table" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========================================================= -->
+      <!-- DASHBOARD D: INFRASTRUCTURE MANAGER                       -->
+      <!-- ========================================================= -->
+      <div id="dash-view-manager" class="hidden space-y-6">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-xl border-l-4 border-emerald-600 border border-slate-200 shadow-sm">
+          <div>
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Departmental Executive Oversight</span>
+            <h1 class="text-2xl font-bold text-slate-900 mt-1">Infrastructure Manager Portfolio Dashboard</h1>
+            <p class="text-xs text-slate-500 mt-0.5">Monitor overall infrastructure health, severity distribution, pending inspections, damage hotspots, and departmental maintenance progress.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="downloadReportWithAuth('/api/v1/reports/bulk/excel', 'InfraScan_Portfolio_Ledger.xlsx')" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow flex items-center space-x-1.5">
+              <i class="fa-solid fa-file-excel"></i><span>Portfolio Excel</span>
+            </button>
+            <button onclick="downloadReportWithAuth('/api/v1/reports/bulk/csv', 'InfraScan_Portfolio_Ledger.csv')" class="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg shadow flex items-center space-x-1.5">
+              <i class="fa-solid fa-file-csv"></i><span>Summary CSV</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3" id="mgr-kpi-grid"></div>
+
+        <!-- Dual Charts: Severity Distribution + Monthly Inspection Trends -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider mb-3">Portfolio Damage Severity Distribution</h3>
+            <div class="h-60 flex items-center justify-center"><canvas id="managerSeverityChart"></canvas></div>
+          </div>
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider mb-3">Departmental Inspection & Damage Trends</h3>
+            <div class="h-60 flex items-center justify-center"><canvas id="managerTrendsChart"></canvas></div>
+          </div>
+        </div>
+
+        <!-- Maintenance Progress + Pending Inspections + Geographic Hotspots -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+            <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Maintenance Progress Breakdown</h3>
+            <div id="mgr-maint-progress" class="space-y-3 text-xs"></div>
+            <div class="pt-3 border-t border-slate-100">
+              <h4 class="text-[11px] font-bold text-slate-600 uppercase mb-2">Geographic Damage Hotspots</h4>
+              <div id="mgr-hotspots-list" class="space-y-2 text-xs"></div>
+            </div>
+          </div>
+
+          <div class="lg:col-span-2 bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Pending Departmental Inspections & Reviews</h3>
+              <span class="text-[11px] text-emerald-700 cursor-pointer hover:underline" onclick="switchTab('reports')">Open Reports Center &rarr;</span>
+            </div>
             <div class="overflow-x-auto">
               <table class="w-full text-left text-xs">
                 <thead>
                   <tr class="bg-slate-50 text-slate-500 border-b border-slate-200">
                     <th class="p-2.5">UID</th>
-                    <th class="p-2.5">Target Structure</th>
-                    <th class="p-2.5">Date</th>
-                    <th class="p-2.5">Status</th>
-                    <th class="p-2.5 text-right">Actions</th>
+                    <th class="p-2.5">Infrastructure Asset</th>
+                    <th class="p-2.5">Inspector</th>
+                    <th class="p-2.5">Severity</th>
+                    <th class="p-2.5">Review Status</th>
                   </tr>
                 </thead>
-                <tbody id="dash-inspections-table" class="divide-y divide-slate-100">
-                  <!-- Populated via JS -->
-                </tbody>
+                <tbody id="mgr-pending-table" class="divide-y divide-slate-100"></tbody>
               </table>
             </div>
           </div>
-          <div class="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-400 flex justify-between items-center">
-            <span>AI Automated Defect Assessment Pipeline Active</span>
-            <span class="font-mono text-emerald-600">v1.0.0 Online</span>
+        </div>
+      </div>
+
+      <!-- ========================================================= -->
+      <!-- DASHBOARD E: SYSTEM ADMINISTRATOR                         -->
+      <!-- ========================================================= -->
+      <div id="dash-view-admin" class="hidden space-y-6">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-xl border-l-4 border-purple-600 border border-slate-200 shadow-sm">
+          <div>
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">Full Platform Governance & Control</span>
+            <h1 class="text-2xl font-bold text-slate-900 mt-1">Administrator System Dashboard</h1>
+            <p class="text-xs text-slate-500 mt-0.5">Manage user accounts, role permissions, AI model versions, system telemetry, and real-time security audit logs.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="switchTab('admin')" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold rounded-lg shadow flex items-center space-x-1.5">
+              <i class="fa-solid fa-users-gear"></i><span>Manage Users & RBAC</span>
+            </button>
+            <button onclick="switchTab('models')" class="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg shadow flex items-center space-x-1.5">
+              <i class="fa-solid fa-brain"></i><span>Model Management</span>
+            </button>
           </div>
         </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3" id="admin-kpi-grid"></div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <!-- Role Distribution & Health Telemetry -->
+          <div class="space-y-4">
+            <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+              <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Users by Role</h3>
+              <div id="admin-roles-breakdown" class="space-y-2 text-xs"></div>
+            </div>
+            <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-2.5">
+              <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Platform Health & Telemetry</h3>
+              <div id="admin-health-panel" class="space-y-2 text-xs"></div>
+            </div>
+          </div>
+
+          <!-- Live System Activity & Audit Logs -->
+          <div class="lg:col-span-2 bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Recent System Activity & Security Audit Logs</h3>
+              <span class="text-[11px] text-purple-700 cursor-pointer hover:underline" onclick="switchTab('admin'); switchAdminSubtab('audit');">Full Audit Log &rarr;</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead>
+                  <tr class="bg-slate-50 text-slate-500 border-b border-slate-200">
+                    <th class="p-2.5">Timestamp</th>
+                    <th class="p-2.5">User</th>
+                    <th class="p-2.5">Action</th>
+                    <th class="p-2.5">Entity</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-audit-preview-table" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- NEW TAB: SYSTEM ADMINISTRATION & RBAC (Administrator Only) -->
+    <section id="tab-admin" class="hidden space-y-6">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div>
+          <h1 class="text-2xl font-bold text-slate-900">System Administration, Users & RBAC Governance</h1>
+          <p class="text-sm text-slate-500">Administrator-only controls for accounts, role permissions, security audit logs, and platform configuration</p>
+        </div>
+        <button onclick="openAdminCreateUserModal()" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold rounded-lg shadow flex items-center space-x-2">
+          <i class="fa-solid fa-user-plus"></i><span>Create User Account</span>
+        </button>
+      </div>
+
+      <!-- Admin Sub-Tab Switcher -->
+      <div class="flex flex-wrap gap-2 border-b border-slate-200 pb-3 text-xs font-semibold">
+        <button onclick="switchAdminSubtab('users')" id="admin-sub-btn-users" class="px-3.5 py-2 rounded-lg bg-purple-600 text-white shadow-sm">
+          <i class="fa-solid fa-users mr-1.5"></i>User Accounts
+        </button>
+        <button onclick="switchAdminSubtab('permissions')" id="admin-sub-btn-permissions" class="px-3.5 py-2 rounded-lg bg-white text-slate-700 border border-slate-200 hover:bg-slate-50">
+          <i class="fa-solid fa-shield-halved mr-1.5"></i>Role Permissions
+        </button>
+        <button onclick="switchAdminSubtab('audit')" id="admin-sub-btn-audit" class="px-3.5 py-2 rounded-lg bg-white text-slate-700 border border-slate-200 hover:bg-slate-50">
+          <i class="fa-solid fa-list-check mr-1.5"></i>System Audit Logs
+        </button>
+        <button onclick="switchAdminSubtab('settings')" id="admin-sub-btn-settings" class="px-3.5 py-2 rounded-lg bg-white text-slate-700 border border-slate-200 hover:bg-slate-50">
+          <i class="fa-solid fa-sliders mr-1.5"></i>System Settings
+        </button>
+      </div>
+
+      <!-- Sub-panel 1: User Management -->
+      <div id="admin-sub-users" class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+          <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Registered System Accounts</h3>
+          <input type="text" id="admin-user-search" oninput="filterAdminUsers()" placeholder="Search username, name, or role..." class="px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:outline-none w-full sm:w-64">
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead>
+              <tr class="bg-slate-50 text-slate-500 border-b border-slate-200">
+                <th class="p-3">ID</th>
+                <th class="p-3">User Profile</th>
+                <th class="p-3">Department</th>
+                <th class="p-3">Assigned Role</th>
+                <th class="p-3">Account Status</th>
+                <th class="p-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="admin-users-table" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Sub-panel 2: Role Permissions Matrix -->
+      <div id="admin-sub-permissions" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+        <div>
+          <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">RBAC Role Permissions Matrix</h3>
+          <p class="text-[11px] text-slate-500 mt-0.5">Configure role capabilities stored in the backend database</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead>
+              <tr class="bg-slate-50 text-slate-500 border-b border-slate-200">
+                <th class="p-2.5">Role</th>
+                <th class="p-2.5 text-center">Create Assets</th>
+                <th class="p-2.5 text-center">Delete Assets</th>
+                <th class="p-2.5 text-center">Create Scans</th>
+                <th class="p-2.5 text-center">PE Review</th>
+                <th class="p-2.5 text-center">Maintenance</th>
+                <th class="p-2.5 text-center">Manage Users</th>
+                <th class="p-2.5 text-center">Models</th>
+                <th class="p-2.5 text-center">Audit Logs</th>
+                <th class="p-2.5 text-right">Save</th>
+              </tr>
+            </thead>
+            <tbody id="admin-permissions-table" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Sub-panel 3: System Audit Logs -->
+      <div id="admin-sub-audit" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-100 flex justify-between items-center">
+          <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Complete Security & Operational Audit Trail</h3>
+          <button onclick="loadAdminAuditLogs()" class="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-semibold">Refresh</button>
+        </div>
+        <div class="overflow-x-auto max-h-[480px]">
+          <table class="w-full text-left text-xs">
+            <thead>
+              <tr class="bg-slate-50 text-slate-500 border-b border-slate-200 sticky top-0">
+                <th class="p-2.5">Timestamp</th>
+                <th class="p-2.5">Username</th>
+                <th class="p-2.5">Action</th>
+                <th class="p-2.5">Entity</th>
+                <th class="p-2.5">Details</th>
+              </tr>
+            </thead>
+            <tbody id="admin-audit-full-table" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Sub-panel 4: System Settings -->
+      <div id="admin-sub-settings" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+        <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Platform Configuration & Safety Settings</h3>
+        <form onsubmit="saveAdminSystemSettings(event)" class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Default Scale Calibration (mm/pixel)</label>
+            <input type="number" step="0.01" id="set-calib-mm" value="0.25" class="w-full p-2 border border-slate-300 rounded-lg">
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Maximum Image Upload Size (MB)</label>
+            <input type="number" id="set-max-upload" value="20" class="w-full p-2 border border-slate-300 rounded-lg">
+          </div>
+          <label class="flex items-center space-x-2 p-3 bg-slate-50 rounded-lg border border-slate-200">
+            <input type="checkbox" id="set-auto-maint" checked class="rounded text-purple-600">
+            <span class="font-semibold text-slate-700">Auto-dispatch Maintenance Tasks for Severe/Critical findings</span>
+          </label>
+          <label class="flex items-center space-x-2 p-3 bg-slate-50 rounded-lg border border-slate-200">
+            <input type="checkbox" id="set-pe-signoff" checked class="rounded text-purple-600">
+            <span class="font-semibold text-slate-700">Require Licensed Civil Engineer Sign-Off for Critical Alerts</span>
+          </label>
+          <div class="md:col-span-2 flex justify-end">
+            <button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-semibold shadow">Save System Settings</button>
+          </div>
+        </form>
       </div>
     </section>
 
@@ -388,7 +807,7 @@
           <h1 class="text-2xl font-bold text-slate-900">Civil Infrastructure Asset Registry</h1>
           <p class="text-sm text-slate-500">Managing 8 civil infrastructure categories per project specification</p>
         </div>
-        <button onclick="openNewAssetModal()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-md flex items-center space-x-2">
+        <button id="btn-register-asset" onclick="openNewAssetModal()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-md flex items-center space-x-2">
           <i class="fa-solid fa-plus"></i><span>Register New Asset</span>
         </button>
       </div>
@@ -1035,6 +1454,35 @@
             <p class="text-slate-600 leading-relaxed" id="vis-rationale">Crack width exceeds 2.50mm critical threshold with active branching junctions.</p>
           </div>
         </div>
+
+        <!-- Civil Engineer Sign-Off & Review Panel (Shown only for Civil Engineer & Administrator) -->
+        <div id="vis-engineer-review-box" class="hidden pt-4 border-t border-slate-200 space-y-3">
+          <div class="flex items-center justify-between">
+            <h4 class="text-xs font-bold text-indigo-800 uppercase tracking-wider flex items-center space-x-1.5">
+              <i class="fa-solid fa-stamp"></i><span>Civil Engineer Determination & Approval</span>
+            </h4>
+            <span class="text-[11px] text-slate-500">Recorded directly to inspection log & audit trail</span>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Review Determination</label>
+              <select id="vis-review-status" class="w-full p-2 border border-slate-300 rounded-lg bg-white">
+                <option value="Approved">Approved (Findings Verified)</option>
+                <option value="Needs Engineering Review">Needs Engineering Review (Escalate)</option>
+                <option value="Pending">Pending Further Inspection</option>
+              </select>
+            </div>
+            <div class="md:col-span-2">
+              <label class="block font-bold text-slate-700 mb-1">Structural Engineer Comments</label>
+              <div class="flex gap-2">
+                <input type="text" id="vis-review-notes" placeholder="Enter PE evaluation notes, load-bearing observations, or repair guidance..." class="flex-1 p-2 border border-slate-300 rounded-lg">
+                <button type="button" onclick="submitVisualizerReview()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold shadow shrink-0">
+                  Save Review
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -1129,10 +1577,19 @@
 
     <!-- TAB 7: MAINTENANCE WORK ORDERS (Module 16) -->
     <section id="tab-maintenance" class="hidden space-y-6">
-      <div class="flex justify-between items-center">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
           <h1 class="text-2xl font-bold text-slate-900">Maintenance Prioritization & Work Orders</h1>
-          <p class="text-sm text-slate-500">Track and dispatch automated repair tasks with SLA deadlines</p>
+          <p class="text-sm text-slate-500">Track repair tasks, update rehabilitation status, record completion notes, and monitor SLA deadlines</p>
+        </div>
+        <div class="flex items-center space-x-2 text-xs">
+          <select id="maint-status-filter" onchange="loadMaintenanceTasks()" class="px-3 py-2 border border-slate-300 rounded-lg bg-white">
+            <option value="">All Statuses</option>
+            <option value="Pending">Pending</option>
+            <option value="Assigned">Assigned</option>
+            <option value="In Progress">In Progress</option>
+            <option value="Completed">Completed</option>
+          </select>
         </div>
       </div>
 
@@ -1140,8 +1597,8 @@
         <table class="w-full text-left text-xs">
           <thead>
             <tr class="bg-slate-50 text-slate-500 border-b border-slate-200">
-              <th class="p-3">Work Order Title</th>
-              <th class="p-3">Asset</th>
+              <th class="p-3">Work Order & Notes</th>
+              <th class="p-3">Asset ID</th>
               <th class="p-3">Priority</th>
               <th class="p-3">Deadline</th>
               <th class="p-3">Status</th>
@@ -1162,13 +1619,13 @@
           <h1 class="text-2xl font-bold text-slate-900">Automated Inspection Reports Center</h1>
           <p class="text-sm text-slate-500">Export structured civil engineering inspection reports in PDF, CSV, Excel, and JSON</p>
         </div>
-        <div class="flex space-x-2">
-          <a href="/api/v1/reports/bulk/excel" target="_blank" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow flex items-center space-x-1">
+        <div id="bulk-export-buttons" class="flex space-x-2">
+          <button type="button" onclick="downloadReportWithAuth('/api/v1/reports/bulk/excel', 'InfraScan_Portfolio_Ledger.xlsx')" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow flex items-center space-x-1">
             <i class="fa-solid fa-file-excel"></i><span>Export Portfolio (Excel)</span>
-          </a>
-          <a href="/api/v1/reports/bulk/csv" target="_blank" class="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold shadow flex items-center space-x-1">
+          </button>
+          <button type="button" onclick="downloadReportWithAuth('/api/v1/reports/bulk/csv', 'InfraScan_Portfolio_Ledger.csv')" class="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold shadow flex items-center space-x-1">
             <i class="fa-solid fa-file-csv"></i><span>Export All Data (CSV)</span>
-          </a>
+          </button>
         </div>
       </div>
 
@@ -1327,9 +1784,128 @@
       </div>
     </section>
 
+        </div><!-- End Main Workspace Column -->
+      </div><!-- End Sidebar + Workspace Flex -->
     </div><!-- End #authenticated-view -->
 
   </main>
+
+  <!-- MODAL: CIVIL ENGINEER REVIEW -->
+  <div id="engineer-review-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+      <div class="flex justify-between items-center border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900"><i class="fa-solid fa-stamp text-indigo-600 mr-2"></i>Civil Engineer Inspection Review</h3>
+        <button onclick="closeEngineerReviewModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form onsubmit="handleEngineerReviewSubmit(event)" class="space-y-3 text-xs">
+        <input type="hidden" id="rev-inspection-id">
+        <div class="p-3 bg-indigo-50 rounded-lg border border-indigo-100">
+          <div id="rev-modal-uid" class="font-mono font-bold text-indigo-900">INSP-001</div>
+          <div id="rev-modal-asset" class="text-indigo-700 mt-0.5">Structure details</div>
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Approval / Determination Status</label>
+          <select id="rev-modal-status" required class="w-full p-2.5 border border-slate-300 rounded-lg bg-white">
+            <option value="Approved">Approved — Findings Verified</option>
+            <option value="Needs Engineering Review">Needs Engineering Review — Further Investigation</option>
+            <option value="Pending">Pending</option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Engineering Comments & Structural Notes</label>
+          <textarea id="rev-modal-notes" rows="4" required placeholder="Document crack severity confirmation, structural load recommendations, or rehabilitation directives..." class="w-full p-2.5 border border-slate-300 rounded-lg"></textarea>
+        </div>
+        <div class="flex justify-end space-x-2 pt-2">
+          <button type="button" onclick="closeEngineerReviewModal()" class="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold shadow">Record PE Review</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: MAINTENANCE REPAIR UPDATE -->
+  <div id="maintenance-update-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+      <div class="flex justify-between items-center border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900"><i class="fa-solid fa-wrench text-amber-600 mr-2"></i>Update Maintenance Repair Task</h3>
+        <button onclick="closeMaintenanceUpdateModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form onsubmit="handleMaintenanceUpdateSubmit(event)" class="space-y-3 text-xs">
+        <input type="hidden" id="mu-task-id">
+        <div class="p-3 bg-amber-50 rounded-lg border border-amber-200">
+          <div id="mu-task-title" class="font-bold text-amber-900">Task Title</div>
+          <div id="mu-task-meta" class="text-amber-800 mt-0.5">Priority & Deadline</div>
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Repair Status</label>
+          <select id="mu-status" required class="w-full p-2.5 border border-slate-300 rounded-lg bg-white">
+            <option value="Pending">Pending</option>
+            <option value="Assigned">Assigned</option>
+            <option value="In Progress">In Progress</option>
+            <option value="Completed">Completed (Work Finished)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Maintenance Notes & Completed Work Record</label>
+          <textarea id="mu-notes" rows="4" required placeholder="Describe epoxy injection, surface patching, rebar treatment, materials used, and completion verification..." class="w-full p-2.5 border border-slate-300 rounded-lg"></textarea>
+        </div>
+        <div class="flex justify-end space-x-2 pt-2">
+          <button type="button" onclick="closeMaintenanceUpdateModal()" class="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-semibold shadow">Save Repair Update</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADMIN CREATE USER -->
+  <div id="admin-create-user-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex justify-between items-center border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900"><i class="fa-solid fa-user-plus text-purple-600 mr-2"></i>Create System User Account</h3>
+        <button onclick="closeAdminCreateUserModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form onsubmit="handleAdminCreateUser(event)" class="space-y-3 text-xs">
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Full Name</label>
+          <input type="text" id="acu-fullname" required placeholder="e.g. Jordan Rivera" class="w-full p-2 border border-slate-300 rounded-lg">
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Username</label>
+            <input type="text" id="acu-username" required placeholder="j_rivera" class="w-full p-2 border border-slate-300 rounded-lg">
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Email</label>
+            <input type="email" id="acu-email" required placeholder="jordan@infrascan.org" class="w-full p-2 border border-slate-300 rounded-lg">
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Assign Role</label>
+            <select id="acu-role" required class="w-full p-2 border border-slate-300 rounded-lg bg-white">
+              <option value="Infrastructure Inspector">Infrastructure Inspector</option>
+              <option value="Civil Engineer">Civil Engineer</option>
+              <option value="Maintenance Engineer">Maintenance Engineer</option>
+              <option value="Infrastructure Manager">Infrastructure Manager</option>
+              <option value="Administrator">Administrator</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Department</label>
+            <input type="text" id="acu-dept" required value="Civil Operations" class="w-full p-2 border border-slate-300 rounded-lg">
+          </div>
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Temporary Password</label>
+          <input type="password" id="acu-password" required minlength="6" placeholder="Minimum 6 characters" class="w-full p-2 border border-slate-300 rounded-lg">
+        </div>
+        <div class="flex justify-end space-x-2 pt-2">
+          <button type="button" onclick="closeAdminCreateUserModal()" class="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-semibold shadow">Create Account</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- MODAL: REGISTER NEW ASSET -->
   <div id="new-asset-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
